@@ -1,0 +1,9 @@
+{
+  "_comment": "示意输出（SAMPLE OUTPUT，仅示范 stats_helper 输出，不是任何正式案例答案）。",
+  "column": "yield_pct",
+  "group_by": "run",
+  "groups": {
+    "A": {"n": 1, "mean": 42.1, "sd": null, "sem": null, "ci95": null, "min": 42.1, "max": 42.1},
+    "B": {"n": 1, "mean": 51.8, "sd": null, "sem": null, "ci95": null, "min": 51.8, "max": 51.8}
+  }
+}
