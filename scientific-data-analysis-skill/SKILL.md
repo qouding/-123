@@ -60,12 +60,17 @@ failed). This becomes the `change_records` in the final output.
 
 ### 1. Import & provenance
 
+- Read the **data dictionary / field semantics first** if the case provides one
+  (a companion table, a schema file, or field descriptions in `task.md`); use it
+  to interpret column meanings and units. Do not invent units.
 - Load the data. For CSV try `utf-8` first, then common fallbacks; for SQLite
-  list tables (`sqlite_master`) and read the target table.
-- Record: absolute path, file SHA-256, row×column shape, column names, and
-  inferred dtypes. Strip leading/trailing whitespace from column names.
-- Note any field-name inconsistencies (spaces, case, units embedded in names)
-  and any all-null or constant columns.
+  list all tables (`sqlite_master`) with their row counts, pick the **data**
+  table (the largest non-dictionary table unless the task names one), and read
+  any companion **dictionary/schema table** separately into a field dictionary.
+- Record: absolute path, file SHA-256, row×column shape, column names, inferred
+  dtypes, and the chosen table (when SQLite). Strip whitespace from column names.
+- Note any field-name inconsistencies (spaces, case, units embedded in names),
+  any all-null/constant columns, and any table you did not read and why.
 
 ### 2. Field alignment
 

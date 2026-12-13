@@ -117,8 +117,48 @@ def detect_type(path):
     return "csv"
 
 
+def _looks_like_dictionary(name):
+    """Heuristic: does this SQLite table name suggest a data dictionary?"""
+    low = str(name).lower().replace("_", "").replace("-", "").replace(" ", "")
+    return any(k in low for k in ("dict", "schema", "meta", "field", "codebook",
+                                  "variable", "columndesc", "description"))
+
+
+def _parse_field_dictionary(ddf):
+    """Best-effort parse of a data dictionary table into {field: {...}}."""
+    cols = [str(c).strip() for c in ddf.columns]
+    field_col = next((c for c in cols if c.lower() in
+                      ("field", "column", "variable", "name", "fieldname",
+                       "column_name", "colname")), None)
+    if field_col is None:
+        # Assume first column holds the field name.
+        field_col = cols[0]
+    desc_col = next((c for c in cols if c.lower() in
+                     ("description", "desc", "meaning", "definition", "label")), None)
+    unit_col = next((c for c in cols if c.lower() in ("unit", "units", "unit_")), None)
+    type_col = next((c for c in cols if c.lower() in ("type", "dtype", "data_type")), None)
+    out = {}
+    for _, row in ddf.iterrows():
+        fname = str(row[field_col]).strip()
+        if not fname or fname.lower() in ("field", "column", "variable", "name"):
+            continue
+        entry = {}
+        if desc_col and pd.notna(row[desc_col]):
+            entry["description"] = str(row[desc_col]).strip()
+        if unit_col and pd.notna(row[unit_col]):
+            entry["unit"] = str(row[unit_col]).strip()
+        if type_col and pd.notna(row[type_col]):
+            entry["type"] = str(row[type_col]).strip()
+        out[fname] = entry
+    return out or None
+
+
 def read_table(cfg, log):
-    """Load a CSV or SQLite table into a DataFrame plus a provenance record."""
+    """Load a CSV or SQLite table into a DataFrame plus a provenance record.
+
+    Returns (df, src, field_dict) where field_dict is an optional data
+    dictionary parsed from a companion table (SQLite only), else None.
+    """
     path = cfg["input"]["path"]
     itype = cfg["input"].get("type") or "auto"
     if itype == "auto":
@@ -131,6 +171,7 @@ def read_table(cfg, log):
     except Exception:  # noqa: BLE001
         sha = None
 
+    field_dict = None
     if itype == "sqlite":
         import sqlite3
         con = sqlite3.connect(path)
@@ -138,15 +179,38 @@ def read_table(cfg, log):
         tables = [r[0] for r in cur.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         ).fetchall()]
-        table = cfg["input"].get("table")
-        if table is None:
-            table = tables[0] if tables else None
-        if table is None:
+        if not tables:
             raise ValueError("SQLite file contains no user tables")
+        counts = {}
+        for t in tables:
+            try:
+                counts[t] = int(cur.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0])
+            except Exception:  # noqa: BLE001
+                counts[t] = None
+        table = cfg["input"].get("table")
+        if table is not None and table not in tables:
+            matches = [t for t in tables if t.lower() == str(table).lower()]
+            table = matches[0] if matches else None
+        dict_like = [t for t in tables if _looks_like_dictionary(t)]
+        if table is None:
+            candidates = [t for t in tables if t not in dict_like] or tables
+            table = max(candidates, key=lambda t: counts.get(t) or 0)
+        if table is None:
+            raise ValueError("SQLite file contains no usable table")
+        dict_table = next((t for t in tables
+                           if t != table and _looks_like_dictionary(t)), None)
         df = pd.read_sql_query(f'SELECT * FROM "{table}"', con)
+        if dict_table:
+            try:
+                ddf = pd.read_sql_query(f'SELECT * FROM "{dict_table}"', con)
+                field_dict = _parse_field_dictionary(ddf)
+            except Exception as exc:  # noqa: BLE001
+                log.append({"stage": "import", "status": "noted",
+                            "message": f"dictionary table '{dict_table}' unreadable: {exc}"})
         con.close()
         src = {"type": "sqlite", "path": path, "table": table,
-               "available_tables": tables, "sha256": sha}
+               "available_tables": tables, "table_row_counts": counts,
+               "dictionary_table": dict_table, "sha256": sha}
     else:
         sep = cfg["input"].get("sep")
         header = cfg["input"].get("header", 0)
@@ -167,7 +231,7 @@ def read_table(cfg, log):
                     "message": f"dropped {len(empty_cols)} all-null columns",
                     "columns": empty_cols})
         df = df.drop(columns=empty_cols)
-    return df, src
+    return df, src, field_dict
 
 
 def infer_dtypes(df):
@@ -650,8 +714,17 @@ def render_report(ctx, log, out_dir):
     A(f"- Shape: {ctx['shape']['rows']} rows x {ctx['shape']['columns']} columns")
     A("")
     A("## 2. Field alignment")
+    fd = ctx.get("field_dictionary", {})
     for c, dt in ctx["dtypes"].items():
-        A(f"- `{c}`: {dt}")
+        extra = fd.get(c, {})
+        unit = extra.get("unit", "")
+        desc = extra.get("description", "")
+        parts = [f"`{c}`: {dt}"]
+        if unit:
+            parts.append(f"unit={unit}")
+        if desc:
+            parts.append(desc)
+        A("- " + "; ".join(parts))
     A("")
     A("## 3. Cleaning and anomalies")
     cl = ctx["cleaning"]
@@ -778,12 +851,19 @@ def main():
         _write_summary(out_dir, result, log)
         print(json.dumps(result, ensure_ascii=False))
         return 1
-    df, src = loaded
+    df, src, field_dict = loaded
 
     result["source"] = src
     result["shape"] = {"rows": int(len(df)), "columns": int(df.shape[1])}
     numeric, categorical, other = infer_dtypes(df)
     result["dtypes"] = {c: str(df[c].dtype) for c in df.columns}
+    # Field dictionary: use the parsed companion table if present, else infer
+    # a minimal one from dtypes so every field has a documented entry.
+    if field_dict:
+        result["field_dictionary"] = field_dict
+    else:
+        result["field_dictionary"] = {c: {"type": str(df[c].dtype)}
+                                      for c in df.columns}
 
     # Task type and target -------------------------------------------------
     task = cfg.get("task", {})

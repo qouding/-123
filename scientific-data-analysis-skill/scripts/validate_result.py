@@ -99,6 +99,9 @@ def _fields_from(v):
                 out.append(str(x["field"]))
         return out
     if isinstance(v, dict):
+        # JSON-schema style: {"type": "object", "required": [...], "properties": {...}}
+        if isinstance(v.get("properties"), dict) and v.get("properties"):
+            return [str(k) for k in v["properties"].keys()]
         for key in ("required_fields", "fields", "required"):
             if key in v and isinstance(v[key], list):
                 return [str(x if not isinstance(x, dict) else x.get("name", x.get("field", "")))
