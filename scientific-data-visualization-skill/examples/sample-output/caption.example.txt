@@ -1,2 +1,2 @@
-示意输出（SAMPLE OUTPUT，仅示范图注格式，不是任何正式案例答案）。
-Panels: a. Yield by run, n = 3 per run. Error bars show standard deviation (SD). No significance test was performed (n=3). Data source: synthetic-data.csv. Catalyst loading: not reported.
+示意输出（SAMPLE OUTPUT，仅示范图注格式，不是任何正式案例答案）。数值由合成数据计算。
+Bars show group means; error bars show SD; group n={A:3, B:3}. Data source: synthetic-data.csv. Input rows: 6; plotted rows: 6. No significance test was performed.
