@@ -31,3 +31,9 @@
 → 作品目录：[`series-figure-consistency-skill/`](series-figure-consistency-skill/)
 
 入口文件：[`series-figure-consistency-skill/SKILL.md`](series-figure-consistency-skill/SKILL.md)
+
+## 科研绘图·规范导出与文件检查（challenge-aa714625）
+
+→ 作品目录：[`scientific-artwork-export-preflight/`](scientific-artwork-export-preflight/)
+
+入口文件：[`scientific-artwork-export-preflight/SKILL.md`](scientific-artwork-export-preflight/SKILL.md)
