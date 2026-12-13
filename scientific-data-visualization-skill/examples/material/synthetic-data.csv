@@ -1,3 +1,7 @@
-run,condition,yield_pct,sd,n,catalyst_loading
-A,180C,42.1,1.4,3,
-B,200C,51.8,0.9,3,
+run,condition,replicate,yield_pct,catalyst_loading
+A,180C,1,40.7,
+A,180C,2,42.1,
+A,180C,3,43.5,
+B,200C,1,50.9,
+B,200C,2,51.8,
+B,200C,3,52.7,
