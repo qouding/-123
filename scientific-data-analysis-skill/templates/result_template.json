@@ -13,6 +13,9 @@
     "type": "<regression | classification | describe>",
     "target": "<target column or null>"
   },
+  "field_dictionary": {
+    "<field>": {"type": "<dtype>", "unit": "<if known>", "description": "<if known>"}
+  },
   "cleaning": {
     "missing": {},
     "duplicates": {},
@@ -24,6 +27,7 @@
   },
   "evidence": {
     "script": "<relative path to the script/code>",
+    "analysis_summary": "<relative path to analysis_summary.json>",
     "report": "<relative path to report.md>",
     "cleaned_data": "<relative path to cleaned data>",
     "figures": ["<relative path ...>"]

@@ -31,7 +31,8 @@ output_dir/
   "shape": {"rows": 150, "columns": 5},
   "cleaning": {
     "missing": {},
-    "duplicates": {"duplicate_rows": 2, "duplicate_groups": 1},
+    "duplicates": {"duplicate_rows": 2, "duplicate_groups": 1,
+                   "excess_duplicate_rows": 1},
     "outliers": {"value": {"count": 3, "rule": "outside [1.0, 9.0] (1.5*IQR)"}}
   },
   "statistics": {
@@ -47,7 +48,7 @@ output_dir/
           "alpha_adjusted": 0.0167,
           "pairs": [
             {"groups": ["A", "B"], "method": "Welch t-test", "p": 1.1e-10,
-             "significant_after_bonferroni": true}
+             "p_bonferroni": 3.3e-10, "significant_after_bonferroni": true}
           ]
         },
         "group_means": {"A": 5.1, "B": 5.9, "C": 6.6},

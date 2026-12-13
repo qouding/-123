@@ -21,6 +21,7 @@ assumption checks; the final result is validated against the case's
 | `templates/report_template.md` | Fallback report skeleton. |
 | `templates/result_template.json` | Fallback `result.json` skeleton. |
 | `examples/` | Minimal call example + illustrative output (marked as example). |
+| `tests/self_test.py` | 14 deterministic synthetic regression checks (not benchmark answers). |
 
 ## Requirements
 
@@ -53,8 +54,23 @@ python3 scripts/validate_result.py --result /app/output/result.json \
 ```
 
 `run_analysis.py` writes `analysis_summary.json` (machine-readable), `report.md`
-(numbers written from the same run), `cleaned_data.csv`, `figures/*.png`, and
-`result_draft.json` (a pre-filled `result.json` envelope) under `output_dir`.
+(numbers written from the same run), `cleaned_data.csv`, `figures/*.png`, a copy
+of the executed script, and `result_draft.json` under `output_dir`. For a Harbor
+case, set `output_dir` to `/app/output`; then copy only `result_draft.json` to
+`result.json` and all relative evidence paths remain resolvable. CSV delimiter
+sniffing supports comma/tab/semicolon/pipe; SQLite input records all tables and
+can extract a companion dictionary/schema table.
+
+`validate_result.py` fails closed if no usable contract is supplied, checks the
+actual `case_id`, recursively checks JSON-Schema `required` paths and basic
+field types. Run the implementation checks with:
+
+```bash
+python3 tests/self_test.py
+```
+
+The 14 checks use synthetic inputs; they test the implementation only, not the
+official fixed cases or the official score.
 
 ## When it applies / when it does not
 

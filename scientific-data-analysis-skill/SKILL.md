@@ -227,9 +227,11 @@ python3 <skill_dir>/scripts/validate_result.py \
     --result /app/output/result.json --case /input/case.json
 ```
 
-4. The validator exits 0 only when the JSON is valid, `case_id` is non-empty,
-   `status` is ok/partial/failed, and every required field is present and
-   non-empty. If it lists `missing` fields, fill them and re-run until clean.
+4. The validator exits 0 only when a contract was actually established,
+   `case_id` matches the case, `status` is valid, required fields are present
+   and non-null, and declared types match. Empty objects/arrays can be valid
+   (e.g. no missing values). If no contract can be read, it fails closed rather
+   than certifying an incomplete result. Fix all reported errors and re-run.
 
 ## Using the bundled script (fast path)
 
@@ -243,7 +245,10 @@ analysis — it is deterministic, records provenance + change log, runs
 assumption-checked tests, renders figures and writes `report.md` +
 `analysis_summary.json`.
 
-1. Copy it next to your work and write a `config.json`:
+1. Copy it next to your work and write a `config.json`. Take `type`, `target`
+   and `id_columns` from the actual case; do not guess a numeric target from
+   column order. Set `output_dir` directly to `/app/output` so draft evidence
+   and final evidence refer to the same files:
 
 ```json
 {
@@ -252,22 +257,24 @@ assumption-checked tests, renders figures and writes `report.md` +
   "cleaning": {"drop_duplicates": false, "missing_policy": "report",
                "outlier_method": "iqr", "outlier_threshold": 1.5,
                "outlier_policy": "report"},
-  "output_dir": "/app/work/analysis"
+  "output_dir": "/app/output"
 }
 ```
 
 2. Run: `python3 <skill_dir>/scripts/run_analysis.py --config config.json`
    (use the actual skill directory path from step 1, not a literal
-   `scripts/...` relative path).
+   `scripts/...` relative path). The script writes its exact executed copy to
+   `/app/output/scripts/run_analysis.py`, plus the report, figures and data.
 3. Read `analysis_summary.json`, `report.md` and `result_draft.json`. The script
    has already written `result_draft.json` with the full verifiable envelope
-   (inputs/cleaning/results/evidence/change_records/uncertainty/anomalies)
-   pre-filled. Copy it to `/app/output/result.json`, set the real `case_id`,
-   merge in every field required by the `output_contract`, and confirm `status`.
+   pre-filled. Copy it to `/app/output/result.json` **without moving the other
+   artifacts**, set the real `case_id`, merge in every `output_contract` field,
+   and confirm `status`. Verify that each relative path in `evidence` exists
+   under `/app/output`; a complete JSON with broken evidence links is not done.
 4. Check completeness with `scripts/validate_result.py` (see the
    contract-compliance loop above) and fix any missing fields.
 
-Two scripts ship with this skill:
+Two scripts and two templates ship with this skill:
 
 - `scripts/run_analysis.py` — the analysis pipeline (provenance → cleaning →
   statistics → figures → report → `result_draft.json`).
@@ -311,7 +318,8 @@ record-everything discipline.
 6. Do figures have labeled axes/units and match the claim?
 7. Are missing data, outliers, duplicates, failed steps and assumptions
    explicitly stated (no silent changes)?
-8. Is the output under `/app/output` with `result.json` at its root?
+8. Are final results and every referenced report, figure, table and code file
+   present under `/app/output`, with `result.json` at its root?
 
 ## Boundaries
 

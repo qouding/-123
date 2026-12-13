@@ -19,5 +19,5 @@
     "outlier_threshold": 1.5,
     "outlier_policy": "report"
   },
-  "output_dir": "/app/work/analysis"
+  "output_dir": "/app/output"
 }
