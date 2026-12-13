@@ -25,3 +25,9 @@
 → 作品目录：[`scientific-data-visualization-skill/`](scientific-data-visualization-skill/)
 
 入口文件：[`scientific-data-visualization-skill/SKILL.md`](scientific-data-visualization-skill/SKILL.md)
+
+## 科研绘图·系列图的素材与风格统一（challenge-c6011c12）
+
+→ 作品目录：[`series-figure-consistency-skill/`](series-figure-consistency-skill/)
+
+入口文件：[`series-figure-consistency-skill/SKILL.md`](series-figure-consistency-skill/SKILL.md)
