@@ -7,7 +7,9 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 
 本 Skill 用于把一份「不干净」的科研数据，按可复核的流程处理到可以下结论的状态：先读数据字典与约束，再完成清洗、描述统计、假设检验选择、推断检验、效应量与置信区间、图表与结果解读，最后交付结构化的 `result.json`。核心立场：**给出结果，也保留计算依据**——每个数字都能被复算，每步删改都有规则和理由，不静默处理。
 
-## 0. 硬规则（最高优先级，逐条执行，不可省略）
+## 0. 硬规则与立即执行（最高优先级，逐条执行，不可省略）
+
+### A. 硬规则
 
 1. **先读 `/input/case.json` 与 `task.md`**，定位其中的 `output_contract`（也可能叫 `outputs` / `required_fields` / `result_schema` / `expected_outputs`）。**`result.json` 必须原样保留契约里的每一个键名**，再往这些键里填计算值；不得只输出默认 schema。`case_id` 必须一并写入。
 2. **实际执行代码**得到每个数字，不写伪结果；用 numpy/scipy/pandas/matplotlib，固定 `np.random.seed(0)`。
@@ -15,6 +17,19 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 4. **先做正态性/方差齐性检验，再选检验方法**；三组及以上两两比较必须做多重比较校正。
 5. **每个主结论配效应量 + 95% CI + 方向**，不只给 p 值；p<0.05 不写成「证明有效」。
 6. **图表、清洗表、脚本、日志都落到 `/app/output/`**，`result.json` 里给相对路径。
+
+### B. 立即执行协议（先跑脚本，再补契约，不要从零重写流程）
+
+1. 读 `/input/case.json`，提取 `case_id`、`data`（CSV/SQLite 路径或表名）、`outcome`/`group`（若有）、`design`、`task`、`output_contract`。
+2. 把上述信息写成一个配置 JSON，运行 Skill 自带的参考流水线：
+   ```
+   python scripts/analyze.py --config case_config.json --out /app/output --seed 0
+   ```
+   `scripts/analyze.py` 会：加载 SQLite/CSV → 建数据字典 → 识别并报告缺失/异常/重复 → 描述统计 → 正态性/方差齐性检验 → 选检验 → 推断 + 多重比较校正 → 效应量 + 95% CI → 出图 → 写 `result.json` 与 `report.md`。脚本在 Skill 目录下；若路径不同，先 `find / -name analyze.py 2>/dev/null` 定位，或把 `scripts/` 下代码复制到工作目录后运行。
+3. 打开 `/app/output/result.json`，逐键核对 `output_contract`：脚本**会自动回显契约键名**（缺失的填 `null`）。契约里要求但脚本没算的字段，用脚本已算出的中间量补上；仍无法计算的填 `null` 并在 `uncertainty` 说明。
+4. 逐条核对硬规则 3/4/5 已在结果中体现；缺什么就补什么。
+5. 确认 `case_id`、`status`（ok/partial/failed）正确，图表/清洗表/脚本/日志都在 `/app/output/`，`figures`/`code.scripts` 给相对路径。
+6. 诚实收尾：`status=partial` 时在 `uncertainty` 列出未完成项；失败在 `anomalies` 写原因，不编造。
 
 ## 1. 触发条件与适用边界
 
