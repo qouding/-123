@@ -8,7 +8,8 @@ Checks the real exported bytes, not the notebook preview:
   - no placeholder tokens in any text the figure carries;
   - a colour palette is greyscale- and CVD-distinguishable.
 
-Standard library only. No network. Written as a small, deterministic verifier
+File-format checks use the standard library; PNG geometry and palette checks
+reuse vizlib.py. No network. Written as a small, deterministic verifier
 so a reviewer can re-run it and get the same verdicts.
 
 Usage:
