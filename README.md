@@ -7,3 +7,9 @@
 → 作品目录：[`scientific-data-cleaning-skill/`](scientific-data-cleaning-skill/)
 
 入口文件：[`scientific-data-cleaning-skill/SKILL.md`](scientific-data-cleaning-skill/SKILL.md)
+
+## 统计分析与结果解读（challenge-c0e1e220）
+
+→ 作品目录：[`statistical-analysis-skill/`](statistical-analysis-skill/)
+
+入口文件：[`statistical-analysis-skill/SKILL.md`](statistical-analysis-skill/SKILL.md)

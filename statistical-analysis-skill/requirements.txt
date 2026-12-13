@@ -1,0 +1,6 @@
+# Runtime dependencies for scripts/ (preinstalled in the evaluation environment).
+# All scripts import only these four libraries; no statsmodels is required.
+numpy>=1.24
+scipy>=1.10
+pandas>=1.5
+matplotlib>=3.6

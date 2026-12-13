@@ -1,0 +1,376 @@
+"""Reusable, dependency-light statistical helpers for research data analysis.
+
+Only numpy / scipy / pandas / matplotlib are required. Effect sizes, Welch
+ANOVA and multiple-comparison corrections are implemented directly so the
+workflow does not depend on statsmodels.
+
+Conventions:
+  * sample standard deviation is ddof=1 throughout;
+  * two-sided tests and two-sided 95% confidence intervals throughout;
+  * every function returns plain Python/JSON-serialisable values where possible.
+"""
+from __future__ import annotations
+
+import math
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+import numpy as np
+from scipy import stats
+
+# --------------------------------------------------------------------------- #
+# Missing values, outliers, duplicates
+# --------------------------------------------------------------------------- #
+
+def summarize_missing(df, sentinel_values=(None,), na_strings=("", "NA", "N/A", "#N/A", "nan", "NaN", "null")):
+    """Count missingness per column.
+
+    `na_strings` are replaced by NaN before counting. Sentinel numeric codes
+    (e.g. -999) should be passed by the caller as explicit values and are NOT
+    treated as missing automatically, to avoid treating a legitimate 0 as
+    missing.
+    """
+    import pandas as pd
+    work = df.copy()
+    for col in work.columns:
+        if work[col].dtype == object:
+            work[col] = work[col].replace(na_strings, np.nan)
+    per_column = {col: int(work[col].isna().sum()) for col in work.columns}
+    return {
+        "n_rows": int(len(df)),
+        "n_cols": int(len(df.columns)),
+        "per_column": per_column,
+        "per_column_pct": {c: round(v / len(df) * 100, 3) for c, v in per_column.items()},
+    }
+
+
+def detect_outliers_iqr(x: Sequence[float], k: float = 1.5) -> List[dict]:
+    x = np.asarray(x, dtype=float)
+    x = x[~np.isnan(x)]
+    q1, q3 = np.percentile(x, [25, 75])
+    iqr = q3 - q1
+    lo, hi = q1 - k * iqr, q3 + k * iqr
+    return [{"value": float(v), "criterion": "iqr", "threshold": [float(lo), float(hi)]}
+            for v in x if v < lo or v > hi]
+
+
+def detect_outliers_mad(x: Sequence[float], k: float = 3.0) -> List[dict]:
+    x = np.asarray(x, dtype=float)
+    x = x[~np.isnan(x)]
+    med = np.median(x)
+    mad = np.median(np.abs(x - med))
+    if mad == 0:
+        return []
+    score = 0.6745 * (x - med) / mad
+    return [{"value": float(v), "criterion": "mad", "z": float(z)}
+            for v, z in zip(x, score) if abs(z) > k]
+
+
+def describe_numeric(x: Sequence[float], ddof: int = 1) -> dict:
+    x = np.asarray(x, dtype=float)
+    valid = x[~np.isnan(x)]
+    n = int(len(valid))
+    if n == 0:
+        return {"n": 0, "missing": int(len(x)), "mean": None, "sd": None,
+                "median": None, "iqr": None, "min": None, "max": None,
+                "q1": None, "q3": None, "skew": None, "kurtosis": None}
+    q1, q2, q3 = np.percentile(valid, [25, 50, 75])
+    return {
+        "n": n,
+        "missing": int(len(x) - n),
+        "mean": float(np.mean(valid)),
+        "sd": float(np.std(valid, ddof=ddof)),
+        "median": float(q2),
+        "iqr": float(q3 - q1),
+        "min": float(np.min(valid)),
+        "max": float(np.max(valid)),
+        "q1": float(q1),
+        "q3": float(q3),
+        "skew": float(stats.skew(valid)) if n >= 3 else None,
+        "kurtosis": float(stats.kurtosis(valid)) if n >= 4 else None,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Assumption checks
+# --------------------------------------------------------------------------- #
+
+def check_normality(x: Sequence[float], n: int = None) -> dict:
+    x = np.asarray(x, dtype=float)
+    x = x[~np.isnan(x)]
+    n = int(n or len(x))
+    if len(x) < 3:
+        return {"test": "shapiro", "statistic": None, "p_value": None,
+                "conclusion": "insufficient_data", "note": "n<3, cannot test normality"}
+    # Shapiro-Wilk for n <= 5000 (scipy limit); D'Agostino otherwise.
+    if len(x) <= 5000:
+        w, p = stats.shapiro(x)
+        return {"test": "shapiro-wilk", "statistic": float(w), "p_value": float(p),
+                "conclusion": "normal" if p >= 0.05 else "non_normal"}
+    k2, p = stats.normaltest(x)
+    return {"test": "dagostino-k2", "statistic": float(k2), "p_value": float(p),
+            "conclusion": "normal" if p >= 0.05 else "non_normal"}
+
+
+def check_homoscedasticity(groups: Sequence[Sequence[float]], center: str = "median") -> dict:
+    """Levene (robust) by default; Bartlett as the parametric alternative."""
+    groups = [np.asarray(g, dtype=float) for g in groups]
+    groups = [g[~np.isnan(g)] for g in groups]
+    usable = [g for g in groups if len(g) >= 2]
+    if len(usable) < 2:
+        return {"test": "levene", "statistic": None, "p_value": None,
+                "conclusion": "insufficient_data", "note": "fewer than two groups with n>=2"}
+    lev = stats.levene(*usable, center=center)
+    out = {"test": "levene", "statistic": float(lev.statistic), "p_value": float(lev.pvalue),
+           "conclusion": "equal_var" if lev.pvalue >= 0.05 else "unequal_var"}
+    if all(len(g) >= 3 for g in usable):
+        bt = stats.bartlett(*usable)
+        out["bartlett"] = {"statistic": float(bt.statistic), "p_value": float(bt.pvalue),
+                           "conclusion": "equal_var" if bt.pvalue >= 0.05 else "unequal_var"}
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Inferential tests (thin wrappers returning consistent dicts)
+# --------------------------------------------------------------------------- #
+
+def ttest_two(g1, g2, paired: bool = False, equal_var: Optional[bool] = None) -> dict:
+    g1 = np.asarray(g1, dtype=float)
+    g2 = np.asarray(g2, dtype=float)
+    if paired:
+        mask = ~(np.isnan(g1) | np.isnan(g2))
+        g1, g2 = g1[mask], g2[mask]
+        r = stats.ttest_rel(g1, g2)
+        return {"test": "paired_t", "statistic": float(r.statistic),
+                "df": int(len(g1) - 1), "p_value": float(r.pvalue)}
+    g1, g2 = g1[~np.isnan(g1)], g2[~np.isnan(g2)]
+    if equal_var is None:
+        equal_var = check_homoscedasticity([g1, g2])["conclusion"] == "equal_var"
+    r = stats.ttest_ind(g1, g2, equal_var=bool(equal_var))
+    return {"test": "welch_t" if not equal_var else "student_t",
+            "statistic": float(r.statistic),
+            "df": float(r.df) if hasattr(r, "df") else int(len(g1) + len(g2) - 2),
+            "p_value": float(r.pvalue)}
+
+
+def mannwhitney(g1, g2, paired: bool = False) -> dict:
+    g1 = np.asarray(g1, dtype=float)
+    g2 = np.asarray(g2, dtype=float)
+    if paired:
+        mask = ~(np.isnan(g1) | np.isnan(g2))
+        g1, g2 = g1[mask], g2[mask]
+        r = stats.wilcoxon(g1, g2)
+        return {"test": "wilcoxon_signed_rank", "statistic": float(r.statistic),
+                "p_value": float(r.pvalue), "note": "test on paired differences"}
+    g1, g2 = g1[~np.isnan(g1)], g2[~np.isnan(g2)]
+    r = stats.mannwhitneyu(g1, g2, alternative="two-sided")
+    return {"test": "mann_whitney_u", "statistic": float(r.statistic),
+            "p_value": float(r.pvalue), "n1": int(len(g1)), "n2": int(len(g2))}
+
+
+def anova(groups, welch: bool = False) -> dict:
+    groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
+    if welch:
+        k = len(groups)
+        ni = np.array([len(g) for g in groups])
+        mi = np.array([np.mean(g) for g in groups])
+        vi = np.array([np.var(g, ddof=1) for g in groups])
+        wi = ni / vi
+        grand = np.sum(wi * mi) / np.sum(wi)
+        numerator = np.sum(wi * (mi - grand) ** 2) / (k - 1)
+        lam = np.sum((1 - wi / np.sum(wi)) ** 2 / (ni - 1))
+        denominator = 1 + 2 * (k - 2) / (k ** 2 - 1) * lam
+        f = numerator / denominator
+        df1 = k - 1
+        df2 = 1 / (3 / (k ** 2 - 1) * lam)
+        p = float(stats.f.sf(f, df1, df2))
+        return {"test": "welch_anova", "statistic": float(f), "df": [int(df1), float(df2)],
+                "p_value": p}
+    r = stats.f_oneway(*groups)
+    df1 = len(groups) - 1
+    df2 = int(sum(len(g) for g in groups) - len(groups))
+    return {"test": "one_way_anova", "statistic": float(r.statistic),
+            "df": [df1, df2], "p_value": float(r.pvalue)}
+
+
+def kruskal(groups) -> dict:
+    groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
+    r = stats.kruskal(*groups)
+    return {"test": "kruskal_wallis", "statistic": float(r.statistic),
+            "df": int(len(groups) - 1), "p_value": float(r.pvalue)}
+
+
+def friedman(groups) -> dict:
+    import pandas as pd
+    df = pd.DataFrame({i: np.asarray(g, dtype=float) for i, g in enumerate(groups)}).dropna()
+    r = stats.friedmanchisquare(*[df[c].values for c in df.columns])
+    return {"test": "friedman", "statistic": float(r.statistic),
+            "df": int(len(groups) - 1), "p_value": float(r.pvalue), "n": int(len(df))}
+
+
+def chisq(contingency) -> dict:
+    contingency = np.asarray(contingency, dtype=float)
+    expected = np.outer(contingency.sum(axis=1), contingency.sum(axis=0)) / contingency.sum()
+    if np.any(expected < 5):
+        r = stats.fisher_exact if contingency.shape == (2, 2) else None
+        if r is None:
+            return {"test": "chi_square_not_run", "note": "expected counts <5 and table is not 2x2; use exact test or merge categories",
+                    "expected_min": float(expected.min())}
+        odds, p = stats.fisher_exact(contingency.astype(int))
+        return {"test": "fisher_exact", "statistic": float(odds), "p_value": float(p), "note": "odds ratio reported as statistic"}
+    r = stats.chi2_contingency(contingency, correction=False)
+    return {"test": "chi_square", "statistic": float(r.statistic),
+            "df": int(r.dof), "p_value": float(r.pvalue), "expected_min": float(expected.min())}
+
+
+def correlation(x, y, method: str = "auto") -> dict:
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    mask = ~(np.isnan(x) | np.isnan(y))
+    x, y = x[mask], y[mask]
+    if method == "auto":
+        method = "pearson"
+    if method == "pearson":
+        r, p = stats.pearsonr(x, y)
+    else:
+        r, p = stats.spearmanr(x, y)
+    return {"test": f"{method}_correlation", "statistic": float(r), "n": int(len(x)),
+            "p_value": float(p)}
+
+
+# --------------------------------------------------------------------------- #
+# Effect sizes and confidence intervals
+# --------------------------------------------------------------------------- #
+
+def cohens_d(g1, g2, paired: bool = False, hedges: bool = True) -> dict:
+    g1 = np.asarray(g1, dtype=float)
+    g2 = np.asarray(g2, dtype=float)
+    if paired:
+        mask = ~(np.isnan(g1) | np.isnan(g2))
+        g1, g2 = g1[mask], g2[mask]
+        d = float(np.mean(g1 - g2) / (np.std(g1 - g2, ddof=1) or np.nan))
+        n1 = n2 = int(len(g1))
+        name = "cohens_dz"
+    else:
+        g1, g2 = g1[~np.isnan(g1)], g2[~np.isnan(g2)]
+        n1, n2 = len(g1), len(g2)
+        s1, s2 = np.var(g1, ddof=1), np.var(g2, ddof=1)
+        sp = math.sqrt(((n1 - 1) * s1 + (n2 - 1) * s2) / (n1 + n2 - 2)) if (n1 + n2 - 2) > 0 else np.nan
+        d = float((np.mean(g1) - np.mean(g2)) / sp) if sp and sp > 0 else float("nan")
+        name = "cohens_d"
+    if hedges and not paired:
+        g = d * (1 - 3 / (4 * (n1 + n2) - 9)) if (4 * (n1 + n2) - 9) != 0 else d
+        name = "hedges_g"
+    else:
+        g = d
+    # SE and 95% CI (non-central approximation via large-sample variance)
+    se = math.sqrt((n1 + n2) / (n1 * n2) + g ** 2 / (2 * (n1 + n2))) if n1 and n2 else float("nan")
+    ci_low = g - 1.959964 * se
+    ci_high = g + 1.959964 * se
+    return {"name": name, "value": float(g), "ci_low": float(ci_low), "ci_high": float(ci_high),
+            "n1": int(n1), "n2": int(n2), "direction": "group1_minus_group2"}
+
+
+def rank_biserial(g1, g2) -> dict:
+    g1 = np.asarray(g1, dtype=float)
+    g2 = np.asarray(g2, dtype=float)
+    g1, g2 = g1[~np.isnan(g1)], g2[~np.isnan(g2)]
+    u = stats.mannwhitneyu(g1, g2, alternative="two-sided").statistic
+    n1, n2 = len(g1), len(g2)
+    r = 1 - 2 * u / (n1 * n2)
+    return {"name": "rank_biserial_r", "value": float(r),
+            "direction": "positive means group1 tends larger"}
+
+
+def eta_squared_anova(groups) -> dict:
+    groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
+    allv = np.concatenate(groups)
+    grand = np.mean(allv)
+    ss_between = sum(len(g) * (np.mean(g) - grand) ** 2 for g in groups)
+    ss_total = float(np.sum((allv - grand) ** 2))
+    eta2 = float(ss_between / ss_total) if ss_total > 0 else float("nan")
+    return {"name": "eta_squared", "value": eta2, "interpretation": "proportion of total variance explained by group"}
+
+
+def epsilon_squared_kruskal(groups) -> dict:
+    groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
+    n = sum(len(g) for g in groups)
+    h = stats.kruskal(*groups).statistic
+    eps = (h - len(groups) + 1) / (n - len(groups)) if n > len(groups) else float("nan")
+    return {"name": "epsilon_squared", "value": float(eps),
+            "interpretation": "proportion of variance in ranks explained by group"}
+
+
+def cramers_v(contingency) -> dict:
+    contingency = np.asarray(contingency, dtype=float)
+    n = contingency.sum()
+    chi2 = stats.chi2_contingency(contingency, correction=False).statistic
+    k = min(contingency.shape)
+    v = math.sqrt(chi2 / (n * (k - 1))) if n * (k - 1) > 0 else float("nan")
+    return {"name": "cramers_v", "value": float(v)}
+
+
+def pearson_r_ci(r: float, n: int) -> dict:
+    z = math.atanh(r)
+    se = 1 / math.sqrt(n - 3) if n > 3 else float("nan")
+    lo = math.tanh(z - 1.959964 * se)
+    hi = math.tanh(z + 1.959964 * se)
+    return {"ci_low": float(lo), "ci_high": float(hi), "method": "fisher_z"}
+
+
+# --------------------------------------------------------------------------- #
+# Multiple-comparison correction
+# --------------------------------------------------------------------------- #
+
+def holm_bonferroni(p_values: Sequence[float]) -> List[float]:
+    """Holm-Bonferroni adjusted p-values (step-down; controls FWER)."""
+    p = np.asarray(p_values, dtype=float)
+    n = len(p)
+    order = np.argsort(p)
+    adjusted = np.empty(n, dtype=float)
+    for rank, idx in enumerate(order):
+        adjusted[idx] = min(1.0, p[idx] * (n - rank))
+    # enforce monotonicity (step-down)
+    for i in range(1, n):
+        if adjusted[order[i]] < adjusted[order[i - 1]]:
+            adjusted[order[i]] = adjusted[order[i - 1]]
+    return [float(v) for v in adjusted]
+
+
+def benjamini_hochberg(p_values: Sequence[float]) -> List[float]:
+    """Benjamini-Hochberg FDR-adjusted p-values."""
+    p = np.asarray(p_values, dtype=float)
+    n = len(p)
+    order = np.argsort(p)[::-1]
+    adjusted = np.empty(n, dtype=float)
+    prev = 1.0
+    for i, idx in enumerate(order):
+        rank = n - i
+        q = min(1.0, p[idx] * n / rank)
+        q = min(prev, q)
+        adjusted[idx] = q
+        prev = q
+    return [float(v) for v in adjusted]
+
+
+# --------------------------------------------------------------------------- #
+# Test selection
+# --------------------------------------------------------------------------- #
+
+def select_test(groups, paired: bool, normality: dict, homoscedasticity: dict) -> str:
+    """Return a recommended test name given assumption check results."""
+    k = len(groups)
+    normal = all(c.get("conclusion") == "normal" for c in normality.get("groups", [{}])) if normality else True
+    equal_var = homoscedasticity.get("conclusion") == "equal_var" if homoscedasticity else True
+    if paired:
+        return "friedman" if k > 2 else ("paired_t" if normal else "wilcoxon_signed_rank")
+    if k == 2:
+        if normal and equal_var:
+            return "student_t"
+        if normal:
+            return "welch_t"
+        return "mann_whitney_u"
+    if normal and equal_var:
+        return "one_way_anova"
+    if normal:
+        return "welch_anova"
+    return "kruskal_wallis"

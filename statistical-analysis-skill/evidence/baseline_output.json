@@ -1,0 +1,11 @@
+{
+  "what": "two-sample Student's t on setosa vs versicolor (virginica dropped, no assumption check)",
+  "test": "student_t",
+  "statistic": -10.52098626754911,
+  "df": 98.0,
+  "p_value": 8.985235037487079e-18,
+  "effect_size": null,
+  "confidence_interval": null,
+  "multiple_comparison": null,
+  "interpretation": "p<0.05 -> '两组有差异'（缺少效应量、CI、第三组与校正）"
+}

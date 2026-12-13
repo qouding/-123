@@ -1,0 +1,40 @@
+{
+  "case_id": null,
+  "status": "ok",
+  "input": {"source": null, "table": null, "n_rows_raw": null, "n_cols": null},
+  "data_dictionary": [
+    {"name": null, "dtype_raw": null, "dtype_final": null, "unit": null, "role": null, "missing": null, "unique_count": null, "notes": null}
+  ],
+  "cleaning": {
+    "missing": {"n_rows": null, "per_column": {}, "per_column_pct": {}, "method": null, "rows_removed": null, "justification": null},
+    "outliers": {"method": "iqr+mad", "detected": [], "action": "keep", "justification": null},
+    "duplicates": {"exact": null, "near": null, "removed": null, "justification": null},
+    "n_rows_final": null
+  },
+  "descriptive": {
+    "continuous": {},
+    "categorical": {}
+  },
+  "assumptions": {
+    "normality": {"groups": []},
+    "homoscedasticity": {"test": "levene", "statistic": null, "p_value": null, "conclusion": null},
+    "independence": null,
+    "design": null
+  },
+  "inference": {
+    "test": null,
+    "statistic": null,
+    "df": null,
+    "p_value": null,
+    "p_adjusted": null,
+    "multiple_comparison_correction": null,
+    "comparisons": []
+  },
+  "effect_size": {"name": null, "value": null, "ci_low": null, "ci_high": null, "direction": null, "interpretation": null},
+  "confidence_intervals": {},
+  "interpretation": null,
+  "figures": [],
+  "code": {"scripts": [], "seed": 0, "environment": {}},
+  "uncertainty": [],
+  "anomalies": []
+}
