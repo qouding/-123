@@ -185,6 +185,7 @@ Write `/app/output/result.json`. It must contain:
   "case_id": "<string>",
   "status": "ok | partial | failed",
   "inputs": {"source": "<path>", "sha256": "<hash>", "shape": [rows, cols]},
+  "task": {"type": "regression | classification | describe", "target": "<column>"},
   "cleaning": {"missing": {}, "duplicates": {}, "outliers": {}},
   "results": { "...": "the main computed results" },
   "evidence": {"script": "<path>", "figures": ["<rel path>..."], "report": "<rel path>"},

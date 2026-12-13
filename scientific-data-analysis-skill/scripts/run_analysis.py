@@ -181,11 +181,12 @@ def infer_dtypes(df):
             other.append(c)
         else:
             nunique = s.nunique(dropna=True)
-            # Heuristic: object/string columns with few distinct values are categorical.
+            # Few distinct values -> categorical; high-cardinality text -> other
+            # (kept for the field report but not analysed as a grouping/feature).
             if nunique <= max(2, int(0.2 * len(s))):
                 categorical.append(c)
             else:
-                categorical.append(c)
+                other.append(c)
     return numeric, categorical, other
 
 
@@ -193,9 +194,14 @@ def infer_dtypes(df):
 # Cleaning / anomaly reporting
 # ----------------------------------------------------------------------------
 
-def cleaning_report(df, cfg, log):
-    """Report missing values, duplicates and outliers; apply configured policy."""
+def cleaning_report(df, cfg, log, exclude_cols=None):
+    """Report missing values, duplicates and outliers; apply configured policy.
+
+    `exclude_cols`: columns to skip in the OUTLIER check (id columns, and the
+    target when it is a categorical/numeric code rather than a measured value).
+    """
     rules = cfg.get("cleaning", {})
+    exclude_cols = set(exclude_cols or [])
     n0 = len(df)
     change_log = []
 
@@ -233,7 +239,8 @@ def cleaning_report(df, cfg, log):
     outlier_report = {}
     method = rules.get("outlier_method", "iqr")
     thresh = float(rules.get("outlier_threshold", 1.5))
-    for c in infer_dtypes(df)[0]:
+    numeric_cols = [c for c in infer_dtypes(df)[0] if c not in exclude_cols]
+    for c in numeric_cols:
         s = df[c].dropna()
         if len(s) == 0:
             continue
@@ -260,10 +267,9 @@ def cleaning_report(df, cfg, log):
                            f"{method} threshold {thresh}", "impact": outlier_report})
 
     if rules.get("outlier_policy") == "drop_rows":
-        # Drop rows that are outliers in ANY numeric column.
-        num_cols = infer_dtypes(df)[0]
+        # Drop rows that are outliers in ANY analysed numeric column.
         drop = pd.Series(False, index=df.index)
-        for c in num_cols:
+        for c in numeric_cols:
             s = df[c]
             q1, q3 = s.quantile(0.25), s.quantile(0.75)
             iqr = q3 - q1
@@ -402,6 +408,34 @@ def group_comparison(df, target, numeric_cols, log):
             h = rec["test"]["statistic"]
             rec["effect_size"] = {"name": "rank epsilon-squared",
                                   "value": _num(h / (n_total - 1)) if n_total > 1 else None}
+
+        # Post-hoc pairwise tests (>=3 groups, only if omnibus is significant).
+        rec["posthoc"] = None
+        if len(gdata) >= 3 and rec["test"].get("p") is not None and rec["test"]["p"] < 0.05:
+            k = len(gdata)
+            n_comp = k * (k - 1) // 2
+            alpha_adj = 0.05 / n_comp
+            parametric = rec["test"]["name"] == "one-way ANOVA"
+            pairs = []
+            for i in range(k):
+                for j in range(i + 1, k):
+                    a, b = gdata[i], gdata[j]
+                    if parametric:
+                        tt = stats.ttest_ind(a, b, equal_var=False)
+                        pair = {"method": "Welch t-test", "statistic": _num(tt.statistic),
+                                "p": _num(tt.pvalue)}
+                    else:
+                        mw = stats.mannwhitneyu(a, b, alternative="two-sided")
+                        pair = {"method": "Mann-Whitney U", "statistic": _num(mw.statistic),
+                                "p": _num(mw.pvalue)}
+                    pair.update({
+                        "groups": [str(groups[i]), str(groups[j])],
+                        "alpha_bonferroni": _num(alpha_adj),
+                        "significant_after_bonferroni": bool(pair["p"] < alpha_adj),
+                    })
+                    pairs.append(pair)
+            rec["posthoc"] = {"correction": "Bonferroni", "n_comparisons": n_comp,
+                              "alpha_adjusted": _num(alpha_adj), "pairs": pairs}
 
         # Group means with 95% CI (t-based).
         group_means, group_ci = {}, {}
@@ -661,6 +695,13 @@ def render_report(ctx, log, out_dir):
             if rec.get("effect_size"):
                 es = rec["effect_size"]
                 A(f"- Effect size: {es.get('name')} = {_fmt(es.get('value'))}")
+            if rec.get("posthoc"):
+                ph = rec["posthoc"]
+                A(f"- Post-hoc ({ph['correction']}, adjusted α={_fmt(ph['alpha_adjusted'])}):")
+                for p in ph.get("pairs", []):
+                    A(f"  - {p['groups'][0]} vs {p['groups'][1]}: {p['method']} "
+                      f"p={_fmt(p['p'])}"
+                      f"{' *' if p.get('significant_after_bonferroni') else ''}")
             A(f"- Group means: {rec.get('group_means')}")
             A(f"- Group 95% CI: {rec.get('group_mean_95ci')}")
             A(f"- Normality (Shapiro): {rec.get('normality_shapiro')}")
@@ -788,7 +829,10 @@ def main():
     numeric_feats = [c for c in numeric if c != target and c not in id_cols]
 
     # Cleaning -------------------------------------------------------------
-    df, clean_summary, change_log = cleaning_report(df, cfg, log)
+    outlier_exclude = set(id_cols)
+    if task_type == "classification" and target is not None:
+        outlier_exclude.add(target)  # class codes are not measured values
+    df, clean_summary, change_log = cleaning_report(df, cfg, log, outlier_exclude)
     result["cleaning"] = clean_summary
     result["change_log"] = change_log
     result["rows_after_cleaning"] = int(len(df))
@@ -798,11 +842,11 @@ def main():
     df.to_csv(cleaned_path, index=False)
     result["cleaned_data"] = "cleaned_data.csv"
 
-    # Descriptive ----------------------------------------------------------
+    # Descriptive (include the target; exclude only id columns) ------------
     result["describe"] = {
-        "numeric": describe_numeric(df, numeric_feats),
+        "numeric": describe_numeric(df, [c for c in numeric if c not in id_cols]),
         "categorical": describe_categorical(df, [c for c in categorical
-                                                  if c != target and c not in id_cols]),
+                                                  if c not in id_cols]),
     }
 
     # Statistics -----------------------------------------------------------
