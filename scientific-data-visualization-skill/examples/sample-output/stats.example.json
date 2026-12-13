@@ -1,9 +1,14 @@
 {
-  "_comment": "示意输出（SAMPLE OUTPUT，仅示范 stats_helper 输出，不是任何正式案例答案）。",
+  "_comment": "示意输出（SAMPLE OUTPUT，仅示范 stats_helper 输出，不是任何正式案例答案）。数值由 examples/material/synthetic-data.csv 计算并在此处适度舍入。",
   "column": "yield_pct",
   "group_by": "run",
+  "input_n": 6,
+  "used_n": 6,
+  "excluded": {"missing_group": 0, "missing_value": 0, "non_numeric_or_non_finite": 0},
+  "test_requested": "none",
   "groups": {
-    "A": {"n": 1, "mean": 42.1, "sd": null, "sem": null, "ci95": null, "min": 42.1, "max": 42.1},
-    "B": {"n": 1, "mean": 51.8, "sd": null, "sem": null, "ci95": null, "min": 51.8, "max": 51.8}
-  }
+    "A": {"n": 3, "mean": 42.1, "sd": 1.4, "sem": 0.808290, "ci95": [38.622207, 45.577793], "min": 40.7, "max": 43.5},
+    "B": {"n": 3, "mean": 51.8, "sd": 0.9, "sem": 0.519615, "ci95": [49.564276, 54.035724], "min": 50.9, "max": 52.7}
+  },
+  "comparison": {"status": "not_tested", "markers": "not_tested"}
 }
