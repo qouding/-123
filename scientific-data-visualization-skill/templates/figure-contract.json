@@ -1,24 +1,19 @@
 {
-  "_comment": "Filled figure-contract EXAMPLE (template). Generate the empty skeleton with `figure_contract.py init`; fill every field BEFORE plotting, then check with `figure_contract.py check`. This is an illustration, not an answer.",
-  "case_id": "<case_id>",
-  "chart_type": "bar",
-  "analysis_goal": "comparison",
-  "variables": [
-    {"name": "species", "role": "x", "type": "unordered_categorical", "unit": null},
-    {"name": "sepal_length", "role": "y", "type": "continuous", "unit": "cm"}
-  ],
-  "x_label": "species",
-  "y_label": "sepal length (cm)",
-  "legend": "species",
-  "error_bar": {"kind": "SD", "n": 50, "declared": true},
-  "significance": {"test": "Welch t-test", "alpha": 0.05, "markers": "** *** ns", "effect_size": "Cohen's d"},
-  "palette": {"hexes": ["#0072B2", "#E69F00", "#009E73"], "cvd_safe": true, "greyscale_note": "shape-encoded if grey print required"},
-  "color_scale_range": "n/a (categorical colours, no continuous colour scale)",
-  "panel_labels": ["a"],
-  "caption": "Sepal length by species (n=50 each); error bars show SD; Welch t-test, significance * p<0.05 ** p<0.01 *** p<0.001 ns.",
-  "data_source": "iris.csv",
+  "_comment": "图件契约空白模板。正式运行时由 render_figure.py 根据真实数据自动生成；自定义图件可用 figure_contract.py init 创建。不得填入正式案例的预置统计值。",
+  "case_id": "",
+  "chart_type": "",
+  "analysis_goal": "",
+  "variables": [],
+  "x_label": "",
+  "y_label": "",
+  "legend": "",
+  "error_bar": {"kind": "none", "n": 0, "declared": false},
+  "significance": {"test": "not_tested", "alpha": 0.05, "markers": "not_tested", "effect_size": ""},
+  "palette": {"hexes": [], "cvd_safe": true, "greyscale_note": ""},
+  "color_scale_range": "",
+  "panel_labels": [],
+  "caption": "",
+  "data_source": "",
   "export": {"width_cm": 8.9, "dpi": 300, "formats": ["pdf", "svg", "png"]},
-  "plotted_values": [
-    {"label": "setosa mean", "value": 5.006, "source_column": "sepal_length", "group_column": "species", "group_value": "setosa"}
-  ]
+  "plotted_values": []
 }
