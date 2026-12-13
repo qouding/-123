@@ -1,0 +1,19 @@
+{
+  "_comment": "示意输出（SAMPLE OUTPUT，仅示范接口，不是任何正式案例答案，也不是分数）。由 examples/case.json 的 output_contract 生成骨架后填入。",
+  "case_id": "SYNTHETIC-EXAMPLE-0001",
+  "summary": "Run B (200C) yielded 51.8% (SD 0.9, n=3) versus run A (180C) 42.1% (SD 1.4, n=3). Catalyst loading is not reported.",
+  "key_findings": [
+    "yield_B (51.8%) > yield_A (42.1%)",
+    "catalyst loading not reported"
+  ],
+  "evidence_map": [
+    {"claim": "yield_B=51.8%", "source_file": "material/synthetic-material.md", "locator": "row B"},
+    {"claim": "catalyst loading absent", "source_file": "material/synthetic-material.md", "locator": "What this material does not report"}
+  ],
+  "limitations": ["catalyst loading not reported"],
+  "confidence": "medium",
+  "status": "partial",
+  "sources": ["material/synthetic-material.md", "material/synthetic-data.csv"],
+  "uncertainty": ["no significance test reported; n=3 too small for a test"],
+  "change_records": ["none (no rows dropped or imputed)"]
+}
