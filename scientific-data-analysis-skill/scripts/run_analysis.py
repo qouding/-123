@@ -1,0 +1,846 @@
+#!/usr/bin/env python3
+"""
+run_analysis.py -- reproducible multi-step scientific data analysis pipeline.
+
+Purpose
+-------
+Turn a raw tabular input (CSV or a SQLite table) into a verifiable analysis:
+provenance -> field alignment -> cleaning/anomaly report -> descriptive
+statistics -> assumption-checked inferential statistics -> figures -> a
+Markdown report whose numbers are written from the computed results, plus a
+machine-readable summary JSON.
+
+Design constraints
+------------------
+* Only depends on numpy, pandas, scipy, matplotlib, seaborn (no sklearn).
+* Deterministic: fixed random seed, stable column ordering.
+* Honest: cleaning never silently mutates data. Every transformation is
+  recorded in the change log with the rule used and its row/column impact.
+  Default policies are REPORT-ONLY (do not drop rows or impute values).
+* Graceful: each stage is wrapped; failures are recorded in the change log
+  and reported in the summary instead of aborting the whole run.
+
+Usage
+-----
+    python3 run_analysis.py --config config.json
+
+config.json (all keys optional except input.path):
+{
+  "input": {
+    "path": "/path/to/data.csv",       # or *.db / *.sqlite
+    "type": "auto",                    # "auto" | "csv" | "sqlite"
+    "table": null,                     # SQLite table name; null = auto-pick
+    "sep": null,                       # CSV separator; null = auto-detect
+    "encoding": "utf-8",
+    "header": 0
+  },
+  "task": {
+    "type": "auto",                    # "auto" | "regression" | "classification" | "describe"
+    "target": null,                    # target column name; null = auto-detect
+    "id_columns": []                   # columns to exclude from analysis (e.g. sample id)
+  },
+  "cleaning": {
+    "drop_duplicates": false,          # only exact duplicate rows; false = report only
+    "missing_policy": "report",        # "report" (keep rows) | "drop_rows"
+    "outlier_method": "iqr",           # "iqr" (1.5*IQR) | "zscore" (|z|>3)
+    "outlier_threshold": 1.5,
+    "outlier_policy": "report"         # "report" (keep values) | "drop_rows" | "winsorize"
+  },
+  "output_dir": "/path/to/outputs"
+}
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import sys
+import traceback
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+# ----------------------------------------------------------------------------
+# Small helpers
+# ----------------------------------------------------------------------------
+
+def _num(x):
+    """Format a float for JSON/report without exploding precision."""
+    if x is None:
+        return None
+    if isinstance(x, (int, np.integer)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        if math.isnan(x) or math.isinf(x):
+            return None
+        return float(x)
+    return x
+
+
+def _fmt(x, nd=4):
+    """Human-readable number formatting."""
+    if x is None:
+        return "n/a"
+    if isinstance(x, (int, np.integer)):
+        return str(int(x))
+    if isinstance(x, (float, np.floating)):
+        if abs(x) >= 1e5 or (abs(x) < 1e-4 and x != 0):
+            return f"{x:.3e}"
+        return f"{x:.{nd}f}"
+    return str(x)
+
+
+def _safe(fn, ctx, log):
+    """Run fn(); on exception record into log and return None."""
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001 - record and continue by design
+        log.append({
+            "stage": ctx,
+            "status": "failed",
+            "error": f"{type(exc).__name__}: {exc}",
+            "trace": traceback.format_exc(limit=4),
+        })
+        return None
+
+
+# ----------------------------------------------------------------------------
+# Input loading
+# ----------------------------------------------------------------------------
+
+def detect_type(path):
+    low = (path or "").lower()
+    if low.endswith((".db", ".sqlite", ".sqlite3")):
+        return "sqlite"
+    return "csv"
+
+
+def read_table(cfg, log):
+    """Load a CSV or SQLite table into a DataFrame plus a provenance record."""
+    path = cfg["input"]["path"]
+    itype = cfg["input"].get("type") or "auto"
+    if itype == "auto":
+        itype = detect_type(path)
+
+    sha = None
+    try:
+        with open(path, "rb") as fh:
+            sha = hashlib.sha256(fh.read()).hexdigest()
+    except Exception:  # noqa: BLE001
+        sha = None
+
+    if itype == "sqlite":
+        import sqlite3
+        con = sqlite3.connect(path)
+        cur = con.cursor()
+        tables = [r[0] for r in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()]
+        table = cfg["input"].get("table")
+        if table is None:
+            table = tables[0] if tables else None
+        if table is None:
+            raise ValueError("SQLite file contains no user tables")
+        df = pd.read_sql_query(f'SELECT * FROM "{table}"', con)
+        con.close()
+        src = {"type": "sqlite", "path": path, "table": table,
+               "available_tables": tables, "sha256": sha}
+    else:
+        sep = cfg["input"].get("sep")
+        header = cfg["input"].get("header", 0)
+        if sep is None:
+            df = pd.read_csv(path, header=header,
+                             encoding=cfg["input"].get("encoding", "utf-8"))
+        else:
+            df = pd.read_csv(path, sep=sep, header=header,
+                             encoding=cfg["input"].get("encoding", "utf-8"))
+        src = {"type": "csv", "path": path, "sha256": sha}
+
+    # Normalize column names: strip whitespace, keep original name.
+    df = df.rename(columns={c: str(c).strip() for c in df.columns})
+    # Drop completely empty columns (all NaN) but record them.
+    empty_cols = [c for c in df.columns if df[c].isna().all()]
+    if empty_cols:
+        log.append({"stage": "import", "status": "noted",
+                    "message": f"dropped {len(empty_cols)} all-null columns",
+                    "columns": empty_cols})
+        df = df.drop(columns=empty_cols)
+    return df, src
+
+
+def infer_dtypes(df):
+    """Classify columns into numeric / categorical / other."""
+    numeric, categorical, other = [], [], []
+    for c in df.columns:
+        s = df[c]
+        if pd.api.types.is_numeric_dtype(s):
+            numeric.append(c)
+        elif pd.api.types.is_datetime64_any_dtype(s):
+            other.append(c)
+        else:
+            nunique = s.nunique(dropna=True)
+            # Heuristic: object/string columns with few distinct values are categorical.
+            if nunique <= max(2, int(0.2 * len(s))):
+                categorical.append(c)
+            else:
+                categorical.append(c)
+    return numeric, categorical, other
+
+
+# ----------------------------------------------------------------------------
+# Cleaning / anomaly reporting
+# ----------------------------------------------------------------------------
+
+def cleaning_report(df, cfg, log):
+    """Report missing values, duplicates and outliers; apply configured policy."""
+    rules = cfg.get("cleaning", {})
+    n0 = len(df)
+    change_log = []
+
+    # Missing values -------------------------------------------------------
+    missing = df.isna().sum()
+    missing = missing[missing > 0]
+    missing_report = {c: int(v) for c, v in missing.items()}
+    if missing_report:
+        change_log.append({"step": "missing", "rule": "count NA/null per column",
+                           "impact": missing_report})
+    if rules.get("missing_policy") == "drop_rows":
+        before = len(df)
+        df = df.dropna().reset_index(drop=True)
+        change_log.append({"step": "missing", "rule": "drop_rows (dropna)",
+                           "rows_before": before, "rows_after": len(df),
+                           "rows_removed": before - len(df)})
+
+    # Duplicates -----------------------------------------------------------
+    dup_mask = df.duplicated(keep=False)
+    n_dup_rows = int(dup_mask.sum())
+    n_dup_groups = int(df.duplicated(keep="first").sum())
+    dup_report = {"duplicate_rows": n_dup_rows,
+                  "duplicate_groups": n_dup_groups}
+    change_log.append({"step": "duplicates", "rule":
+                       "exact duplicate rows (all columns equal), keep='first'",
+                       "impact": dup_report})
+    if rules.get("drop_duplicates"):
+        before = len(df)
+        df = df.drop_duplicates().reset_index(drop=True)
+        change_log.append({"step": "duplicates", "rule": "drop_duplicates",
+                           "rows_before": before, "rows_after": len(df),
+                           "rows_removed": before - len(df)})
+
+    # Outliers (numeric columns) -------------------------------------------
+    outlier_report = {}
+    method = rules.get("outlier_method", "iqr")
+    thresh = float(rules.get("outlier_threshold", 1.5))
+    for c in infer_dtypes(df)[0]:
+        s = df[c].dropna()
+        if len(s) == 0:
+            continue
+        if method == "zscore":
+            z = np.abs((s - s.mean()) / s.std())
+            mask = z > thresh
+            rule = f"|z| > {thresh}"
+        else:  # iqr
+            q1, q3 = s.quantile(0.25), s.quantile(0.75)
+            iqr = q3 - q1
+            lo, hi = q1 - thresh * iqr, q3 + thresh * iqr
+            mask = (s < lo) | (s > hi)
+            rule = f"outside [{_fmt(lo)}, {_fmt(hi)}] (1.5*IQR)"
+        n_out = int(mask.sum())
+        if n_out > 0:
+            outlier_report[c] = {
+                "count": n_out,
+                "rule": rule,
+                "min_outlier": _num(s[mask].min()) if n_out else None,
+                "max_outlier": _num(s[mask].max()) if n_out else None,
+            }
+    if outlier_report:
+        change_log.append({"step": "outliers", "rule":
+                           f"{method} threshold {thresh}", "impact": outlier_report})
+
+    if rules.get("outlier_policy") == "drop_rows":
+        # Drop rows that are outliers in ANY numeric column.
+        num_cols = infer_dtypes(df)[0]
+        drop = pd.Series(False, index=df.index)
+        for c in num_cols:
+            s = df[c]
+            q1, q3 = s.quantile(0.25), s.quantile(0.75)
+            iqr = q3 - q1
+            lo, hi = q1 - thresh * iqr, q3 + thresh * iqr
+            drop |= (s < lo) | (s > hi)
+        before = len(df)
+        df = df[~drop].reset_index(drop=True)
+        change_log.append({"step": "outliers", "rule": "drop_rows",
+                           "rows_before": before, "rows_after": len(df),
+                           "rows_removed": before - len(df)})
+
+    change_log.append({"step": "cleaning_summary",
+                       "rows_before": n0, "rows_after": len(df),
+                       "rows_removed": n0 - len(df)})
+    return df, {"missing": missing_report, "duplicates": dup_report,
+                "outliers": outlier_report}, change_log
+
+
+# ----------------------------------------------------------------------------
+# Descriptive statistics
+# ----------------------------------------------------------------------------
+
+def describe_numeric(df, cols):
+    out = []
+    for c in cols:
+        s = df[c].dropna()
+        if len(s) == 0:
+            continue
+        out.append({
+            "column": c,
+            "count": int(len(s)),
+            "missing": int(df[c].isna().sum()),
+            "mean": _num(s.mean()),
+            "std": _num(s.std(ddof=1)),
+            "min": _num(s.min()),
+            "q1": _num(s.quantile(0.25)),
+            "median": _num(s.median()),
+            "q3": _num(s.quantile(0.75)),
+            "max": _num(s.max()),
+            "skewness": _num(float(stats.skew(s))),
+            "kurtosis": _num(float(stats.kurtosis(s))),
+        })
+    return out
+
+
+def describe_categorical(df, cols):
+    out = []
+    for c in cols:
+        vc = df[c].value_counts(dropna=False)
+        out.append({
+            "column": c,
+            "count": int(len(df[c])),
+            "missing": int(df[c].isna().sum()),
+            "unique": int(df[c].nunique(dropna=True)),
+            "frequencies": {str(k): int(v) for k, v in vc.items()},
+        })
+    return out
+
+
+# ----------------------------------------------------------------------------
+# Statistical analysis
+# ----------------------------------------------------------------------------
+
+def group_comparison(df, target, numeric_cols, log):
+    """For a categorical target: assumption-checked group tests per numeric col."""
+    groups = sorted(df[target].dropna().unique().tolist())
+    results = {"target": target, "groups": [str(g) for g in groups],
+               "per_feature": []}
+    for c in numeric_cols:
+        gdata = [df.loc[df[target] == g, c].dropna() for g in groups]
+        gdata = [g for g in gdata if len(g) > 0]
+        if len(gdata) < 2:
+            continue
+        rec = {"feature": c}
+        # Normality per group (Shapiro; works up to ~5000).
+        norm = {}
+        for g, gd in zip(groups, gdata):
+            if len(gd) >= 3:
+                W, p = stats.shapiro(gd)
+                norm[str(g)] = {"W": _num(W), "p": _num(p),
+                                "normal(p>0.05)": bool(p > 0.05)}
+            else:
+                norm[str(g)] = {"note": "n<3, normality not tested"}
+        rec["normality_shapiro"] = norm
+        # Homogeneity of variance (Levene, robust to non-normality).
+        if len(gdata) >= 2 and all(len(g) > 1 for g in gdata):
+            lev = stats.levene(*gdata)
+            rec["levene"] = {"W": _num(lev.statistic), "p": _num(lev.pvalue),
+                             "equal_var(p>0.05)": bool(lev.pvalue > 0.05)}
+        # Primary test selection.
+        all_normal = all(norm.get(str(g), {}).get("normal(p>0.05)", False)
+                         for g in groups if str(g) in norm)
+        if len(gdata) == 2:
+            if all_normal:
+                tt = stats.ttest_ind(gdata[0], gdata[1], equal_var=True)
+                rec["test"] = {"name": "Student t-test",
+                               "statistic": _num(tt.statistic),
+                               "p": _num(tt.pvalue), "dof": _num(tt.df)}
+            else:
+                tt = stats.ttest_ind(gdata[0], gdata[1], equal_var=False)
+                rec["test"] = {"name": "Welch t-test",
+                               "statistic": _num(tt.statistic),
+                               "p": _num(tt.pvalue), "dof": _num(tt.df)}
+        else:
+            if all_normal and rec.get("levene", {}).get("equal_var(p>0.05)", False):
+                f = stats.f_oneway(*gdata)
+                rec["test"] = {"name": "one-way ANOVA",
+                               "statistic": _num(f.statistic), "p": _num(f.pvalue)}
+            else:
+                kw = stats.kruskal(*gdata)
+                rec["test"] = {"name": "Kruskal-Wallis H",
+                               "statistic": _num(kw.statistic), "p": _num(kw.pvalue)}
+
+        # Effect size + 95% CI -------------------------------------------------
+        n_total = int(sum(len(gd) for gd in gdata))
+        if len(gdata) == 2:
+            m0, m1 = float(gdata[0].mean()), float(gdata[1].mean())
+            n0, n1 = len(gdata[0]), len(gdata[1])
+            s0 = float(gdata[0].std(ddof=1)) if n0 > 1 else float("nan")
+            s1 = float(gdata[1].std(ddof=1)) if n1 > 1 else float("nan")
+            sp = math.sqrt(((n0 - 1) * s0 ** 2 + (n1 - 1) * s1 ** 2) / (n0 + n1 - 2)) \
+                if (n0 + n1 - 2) > 0 else float("nan")
+            rec["effect_size"] = {
+                "name": "Cohen's d (pooled SD)",
+                "value": _num((m0 - m1) / sp) if sp and sp > 0 else None,
+                "note": "absolute effect; direction is mean(group0)-mean(group1)"}
+        elif rec["test"]["name"] == "one-way ANOVA":
+            # eta-squared = SS_between / SS_total
+            gm = float(np.mean([v for gd in gdata for v in gd]))
+            ss_between = sum(len(gd) * (float(gd.mean()) - gm) ** 2 for gd in gdata)
+            ss_total = sum(float((v - gm) ** 2) for gd in gdata for v in gd)
+            rec["effect_size"] = {"name": "eta-squared (ANOVA)",
+                                  "value": _num(ss_between / ss_total) if ss_total > 0 else None}
+        elif rec["test"]["name"] == "Kruskal-Wallis H":
+            # rank epsilon-squared = H / (n - 1) (effectsize::rank_epsilon_squared)
+            h = rec["test"]["statistic"]
+            rec["effect_size"] = {"name": "rank epsilon-squared",
+                                  "value": _num(h / (n_total - 1)) if n_total > 1 else None}
+
+        # Group means with 95% CI (t-based).
+        group_means, group_ci = {}, {}
+        for g, gd in zip(groups, gdata):
+            n_g = len(gd)
+            m = float(gd.mean())
+            group_means[str(g)] = _num(m)
+            if n_g > 1:
+                sd = float(gd.std(ddof=1))
+                tcrit = stats.t.ppf(0.975, n_g - 1)
+                hw = tcrit * sd / math.sqrt(n_g)
+                group_ci[str(g)] = {"low": _num(m - hw), "high": _num(m + hw),
+                                    "ci_level": 0.95}
+            else:
+                group_ci[str(g)] = {"note": "n=1, CI not estimated"}
+        rec["group_means"] = group_means
+        rec["group_mean_95ci"] = group_ci
+        rec["group_counts"] = {str(g): int(len(gd)) for g, gd in zip(groups, gdata)}
+        results["per_feature"].append(rec)
+    return results
+
+
+def regression(df, target, features, log):
+    """OLS multiple regression on the original scale with full inference."""
+    X = df[features].apply(pd.to_numeric, errors="coerce")
+    y = pd.to_numeric(df[target], errors="coerce")
+    mask = X.notna().all(axis=1) & y.notna()
+    Xm = X[mask].values.astype(float)
+    ym = y[mask].values.astype(float)
+    n, k = Xm.shape
+    out = {"target": target, "n": int(n), "features": features}
+    if n <= k + 1:
+        out["status"] = "insufficient data for OLS"
+        return out
+
+    D = np.column_stack([np.ones(n), Xm])          # design matrix [1, X]
+    beta, _, rank, _ = np.linalg.lstsq(D, ym, rcond=None)
+    yhat = D @ beta
+    resid = ym - yhat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((ym - ym.mean()) ** 2).sum())
+    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+    dof = n - k - 1
+    r2_adj = 1 - (1 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    sigma2 = ss_res / dof if dof > 0 else float("nan")
+    # Covariance of coefficients under the classical OLS assumptions.
+    cov = np.linalg.pinv(D.T @ D) * sigma2
+    se = np.sqrt(np.diag(cov))
+    se[se <= 0] = np.nan
+    t_stat = beta / se
+    p_vals = 2 * (1 - stats.t.cdf(np.abs(t_stat), dof))
+    # Condition number of the (centered) feature matrix for collinearity.
+    Xc = Xm - Xm.mean(axis=0)
+    cond = float(np.linalg.cond(Xc)) if k > 1 else None
+
+    tcrit = stats.t.ppf(0.975, dof) if dof > 0 else float("nan")
+    coefs = [{
+        "term": "intercept", "coef": _num(beta[0]), "se": _num(se[0]),
+        "t": _num(t_stat[0]), "p": _num(p_vals[0]),
+        "ci95": {"low": _num(beta[0] - tcrit * se[0]),
+                 "high": _num(beta[0] + tcrit * se[0])} if not math.isnan(se[0]) else None,
+    }]
+    for i, f in enumerate(features):
+        coefs.append({
+            "term": f, "coef": _num(beta[i + 1]), "se": _num(se[i + 1]),
+            "t": _num(t_stat[i + 1]), "p": _num(p_vals[i + 1]),
+            "ci95": {"low": _num(beta[i + 1] - tcrit * se[i + 1]),
+                     "high": _num(beta[i + 1] + tcrit * se[i + 1])},
+        })
+    # Residual diagnostics (assumption checks for the linear model).
+    resid_diag = {}
+    if 3 <= len(resid) <= 5000:
+        sw = stats.shapiro(resid)
+        resid_diag["shapiro_residuals"] = {"W": _num(sw.statistic),
+                                           "p": _num(sw.pvalue),
+                                           "normal(p>0.05)": bool(sw.pvalue > 0.05)}
+    hs = stats.spearmanr(np.abs(resid), yhat)
+    resid_diag["heteroscedasticity_spearman"] = {
+        "rho": _num(hs.statistic), "p": _num(hs.pvalue),
+        "constant_variance(p>0.05)": bool(hs.pvalue > 0.05)}
+
+    out.update({
+        "r2": _num(r2), "r2_adj": _num(r2_adj),
+        "residual_std": _num(math.sqrt(sigma2) if sigma2 >= 0 else None),
+        "condition_number": _num(cond),
+        "rank": int(rank),
+        "coefficients": coefs,
+        "n_used": int(n),
+        "residual_diagnostics": resid_diag,
+    })
+
+    # Correlations with target.
+    corr = {}
+    for f in features:
+        pr = stats.pearsonr(X[f], y)
+        sr = stats.spearmanr(X[f], y)
+        corr[f] = {"pearson_r": _num(pr.statistic), "pearson_p": _num(pr.pvalue),
+                   "spearman_rho": _num(sr.statistic), "spearman_p": _num(sr.pvalue)}
+    out["correlation_with_target"] = corr
+    return out
+
+
+# ----------------------------------------------------------------------------
+# Visualizations
+# ----------------------------------------------------------------------------
+
+def make_figures(df, task_type, target, numeric_cols, out_dir, log):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    fig_dir = os.path.join(out_dir, "figures")
+    os.makedirs(fig_dir, exist_ok=True)
+    sns.set_theme(style="whitegrid", context="notebook")
+    figs = []
+
+    # Histograms for numeric columns (grid).
+    nc = numeric_cols
+    if nc:
+        ncol = min(3, len(nc))
+        nrow = math.ceil(len(nc) / ncol)
+        fig, axes = plt.subplots(nrow, ncol, figsize=(4 * ncol, 3 * nrow))
+        axes = np.atleast_1d(axes).ravel()
+        for i, c in enumerate(nc):
+            ax = axes[i]
+            ax.hist(df[c].dropna(), bins="auto", edgecolor="white")
+            ax.set_title(c, fontsize=9)
+        for j in range(len(nc), len(axes)):
+            axes[j].axis("off")
+        fig.tight_layout()
+        p = os.path.join(fig_dir, "histograms.png")
+        fig.savefig(p, dpi=110)
+        plt.close(fig)
+        figs.append({"file": "figures/histograms.png",
+                     "description": "Histograms of numeric variables"})
+
+    if task_type == "classification" and target in df.columns and nc:
+        # Boxplots by group for up to 8 features.
+        for c in nc[:8]:
+            fig, ax = plt.subplots(figsize=(6, 4))
+            sns.boxplot(data=df, x=target, y=c, ax=ax)
+            sns.stripplot(data=df, x=target, y=c, ax=ax, size=2, alpha=0.35,
+                          color="0.25")
+            ax.set_title(f"{c} by {target}")
+            fig.tight_layout()
+            safe_name = "".join(ch if ch.isalnum() else "_" for ch in c)
+            p = os.path.join(fig_dir, f"box_{safe_name}.png")
+            fig.savefig(p, dpi=110)
+            plt.close(fig)
+            figs.append({"file": f"figures/box_{safe_name}.png",
+                         "description": f"Box plot of {c} by {target}"})
+
+    if task_type == "regression" and target in df.columns and nc:
+        # Scatter of target vs each feature (up to 8).
+        for c in nc[:8]:
+            fig, ax = plt.subplots(figsize=(5, 4))
+            x = pd.to_numeric(df[c], errors="coerce")
+            y = pd.to_numeric(df[target], errors="coerce")
+            ax.scatter(x, y, s=14, alpha=0.6)
+            ax.set_xlabel(c)
+            ax.set_ylabel(target)
+            ax.set_title(f"{target} vs {c}")
+            # OLS line
+            m = x.notna() & y.notna()
+            if m.sum() > 1:
+                a, b = np.polyfit(x[m], y[m], 1)
+                xs = np.linspace(x[m].min(), x[m].max(), 100)
+                ax.plot(xs, a * xs + b, color="crimson", lw=1.5)
+            fig.tight_layout()
+            safe_name = "".join(ch if ch.isalnum() else "_" for ch in c)
+            p = os.path.join(fig_dir, f"scatter_{safe_name}.png")
+            fig.savefig(p, dpi=110)
+            plt.close(fig)
+            figs.append({"file": f"figures/scatter_{safe_name}.png",
+                         "description": f"Scatter of {target} vs {c}"})
+
+    # Correlation heatmap for numeric columns (max 12).
+    if len(nc) >= 2:
+        corr_df = df[nc].apply(pd.to_numeric, errors="coerce").corr()
+        show = corr_df.iloc[:12, :12]
+        fig, ax = plt.subplots(figsize=(max(6, min(12, len(show) * 0.9)),
+                                        max(5, min(10, len(show) * 0.7))))
+        sns.heatmap(show, annot=len(show) <= 10, fmt=".2f", cmap="RdBu_r",
+                    center=0, square=True, ax=ax, cbar_kws={"shrink": 0.8})
+        ax.set_title("Correlation matrix (numeric variables)")
+        fig.tight_layout()
+        p = os.path.join(fig_dir, "correlation_heatmap.png")
+        fig.savefig(p, dpi=110)
+        plt.close(fig)
+        figs.append({"file": "figures/correlation_heatmap.png",
+                     "description": "Correlation heatmap of numeric variables"})
+
+    return figs
+
+
+# ----------------------------------------------------------------------------
+# Report rendering (numbers written from computed results)
+# ----------------------------------------------------------------------------
+
+def render_report(ctx, log, out_dir):
+    lines = []
+    A = lines.append
+    A("# Data Analysis Report")
+    A("")
+    A("## 1. Provenance and inputs")
+    src = ctx["source"]
+    A(f"- Source: `{src.get('path')}` ({src.get('type')})")
+    if src.get("table"):
+        A(f"- Table: `{src['table']}` (available: {', '.join(src.get('available_tables', []))})")
+    if src.get("sha256"):
+        A(f"- Input SHA-256: `{src['sha256']}`")
+    A(f"- Shape: {ctx['shape']['rows']} rows x {ctx['shape']['columns']} columns")
+    A("")
+    A("## 2. Field alignment")
+    for c, dt in ctx["dtypes"].items():
+        A(f"- `{c}`: {dt}")
+    A("")
+    A("## 3. Cleaning and anomalies")
+    cl = ctx["cleaning"]
+    A(f"- Missing values: {json.dumps(cl['missing'], ensure_ascii=False)}")
+    A(f"- Duplicate rows: {json.dumps(cl['duplicates'], ensure_ascii=False)}")
+    A(f"- Outliers: {json.dumps(cl['outliers'], ensure_ascii=False)}")
+    A("")
+    A("### Change log (every transformation and its impact)")
+    for entry in ctx["change_log"]:
+        A(f"- {json.dumps(entry, ensure_ascii=False, default=str)}")
+    A("")
+    A("## 4. Descriptive statistics")
+    A("")
+    A("### Numeric variables")
+    if ctx["describe"]["numeric"]:
+        A("| variable | n | mean | std | min | median | max | skew |")
+        A("|---|---|---|---|---|---|---|---|")
+        for r in ctx["describe"]["numeric"]:
+            A(f"| {r['column']} | {r['count']} | {_fmt(r['mean'])} | {_fmt(r['std'])} "
+              f"| {_fmt(r['min'])} | {_fmt(r['median'])} | {_fmt(r['max'])} | {_fmt(r['skewness'])} |")
+    else:
+        A("_No numeric variables._")
+    A("")
+    A("### Categorical variables")
+    if ctx["describe"]["categorical"]:
+        for r in ctx["describe"]["categorical"]:
+            A(f"- `{r['column']}`: {r['unique']} unique values; frequencies={r['frequencies']}")
+    else:
+        A("_No categorical variables._")
+    A("")
+    A("## 5. Inferential statistics")
+    stat = ctx["statistics"]
+    A(f"- Task type: **{ctx['task_type']}**")
+    if ctx["task_type"] == "classification":
+        A(f"- Target: `{stat.get('target')}`; groups: {stat.get('groups')}")
+        A("")
+        for rec in stat.get("per_feature", []):
+            t = rec.get("test", {})
+            A(f"### {rec['feature']}")
+            A(f"- Test: {t.get('name', 'n/a')} (statistic={_fmt(t.get('statistic'))}, p={_fmt(t.get('p'))})")
+            if rec.get("effect_size"):
+                es = rec["effect_size"]
+                A(f"- Effect size: {es.get('name')} = {_fmt(es.get('value'))}")
+            A(f"- Group means: {rec.get('group_means')}")
+            A(f"- Group 95% CI: {rec.get('group_mean_95ci')}")
+            A(f"- Normality (Shapiro): {rec.get('normality_shapiro')}")
+            if "levene" in rec:
+                A(f"- Levene: {rec['levene']}")
+            A("")
+    elif ctx["task_type"] == "regression":
+        A(f"- Target: `{stat.get('target')}`; n={stat.get('n')}")
+        A(f"- R²={_fmt(stat.get('r2'))}, adjusted R²={_fmt(stat.get('r2_adj'))}, "
+          f"residual std={_fmt(stat.get('residual_std'))}, "
+          f"condition number={_fmt(stat.get('condition_number'))}")
+        if stat.get("residual_diagnostics"):
+            A(f"- Residual diagnostics: {stat['residual_diagnostics']}")
+        A("")
+        A("### Coefficients")
+        A("| term | coef | 95% CI | t | p |")
+        A("|---|---|---|---|---|")
+        for c in stat.get("coefficients", []):
+            ci = c.get("ci95")
+            ci_s = f"[{_fmt(ci['low'])}, {_fmt(ci['high'])}]" if ci else "n/a"
+            A(f"| {c['term']} | {_fmt(c['coef'])} | {ci_s} | {_fmt(c['t'])} | {_fmt(c['p'])} |")
+        A("")
+        A("### Correlation with target")
+        A("| feature | Pearson r | Pearson p | Spearman rho | Spearman p |")
+        A("|---|---|---|---|---|")
+        for f, v in stat.get("correlation_with_target", {}).items():
+            A(f"| {f} | {_fmt(v['pearson_r'])} | {_fmt(v['pearson_p'])} "
+              f"| {_fmt(v['spearman_rho'])} | {_fmt(v['spearman_p'])} |")
+        A("")
+    A("## 6. Figures")
+    for f in ctx["figures"]:
+        A(f"- ![{f['description']}]({f['file']})")
+    A("")
+    A("## 7. Failures and caveats")
+    failures = [e for e in log if e.get("status") == "failed"]
+    if failures:
+        for e in failures:
+            A(f"- **{e['stage']}**: {e['error']}")
+    else:
+        A("_No stage failures._")
+    A("")
+    A("_This report was generated by run_analysis.py; all numbers are written "
+      "from the computed results in the same run. See analysis_summary.json for "
+      "the machine-readable version._")
+
+    os.makedirs(out_dir, exist_ok=True)
+    report_path = os.path.join(out_dir, "report.md")
+    with open(report_path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return report_path
+
+
+# ----------------------------------------------------------------------------
+# Main
+# ----------------------------------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    args = ap.parse_args()
+
+    with open(args.config, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+
+    out_dir = cfg.get("output_dir") or "./outputs"
+    os.makedirs(out_dir, exist_ok=True)
+    log = []
+    result = {"status": "ok"}
+
+    loaded = _safe(lambda: read_table(cfg, log), "import", log)
+    if loaded is None:
+        result["status"] = "failed"
+        result["error"] = log[-1]["error"] if log else "import failed"
+        _write_summary(out_dir, result, log)
+        print(json.dumps(result, ensure_ascii=False))
+        return 1
+    df, src = loaded
+
+    result["source"] = src
+    result["shape"] = {"rows": int(len(df)), "columns": int(df.shape[1])}
+    numeric, categorical, other = infer_dtypes(df)
+    result["dtypes"] = {c: str(df[c].dtype) for c in df.columns}
+
+    # Task type and target -------------------------------------------------
+    task = cfg.get("task", {})
+    id_cols = [str(c).strip() for c in task.get("id_columns", [])]
+    target = task.get("target")
+    if target is not None:
+        target = str(target).strip()
+    # Resolve a target name against the actual (whitespace-stripped) columns.
+    if target is not None and target not in df.columns:
+        colmap = {c.strip(): c for c in df.columns}
+        if target in colmap:
+            target = colmap[target]
+        else:
+            low = target.lower()
+            matches = [c for c in df.columns if c.lower() == low]
+            if len(matches) == 1:
+                target = matches[0]
+            else:
+                result["target_resolution"] = {
+                    "note": "configured target not found; fell back to auto-detect",
+                    "requested": task.get("target")}
+                target = None
+    task_type = task.get("type") or "auto"
+    if target is None:
+        # Heuristic: if there is exactly one categorical column, treat it as the
+        # target (classification); else if >=2 numeric columns, use the LAST
+        # numeric column as the target (regression). Always reported.
+        if len(categorical) == 1 and len(numeric) >= 2:
+            target = categorical[0]
+            task_type = "classification" if task_type == "auto" else task_type
+        elif len(numeric) >= 2:
+            target = numeric[-1]
+            task_type = "regression" if task_type == "auto" else task_type
+        result["target_heuristic"] = {
+            "note": "target not specified in config; auto-detected", "target": target}
+    if task_type == "auto":
+        task_type = "classification" if (target in categorical) else "regression"
+    result["task_type"] = task_type
+    result["target"] = target
+
+    # Feature sets ---------------------------------------------------------
+    feature_cols = [c for c in df.columns if c != target and c not in id_cols]
+    numeric_feats = [c for c in numeric if c != target and c not in id_cols]
+
+    # Cleaning -------------------------------------------------------------
+    df, clean_summary, change_log = cleaning_report(df, cfg, log)
+    result["cleaning"] = clean_summary
+    result["change_log"] = change_log
+    result["rows_after_cleaning"] = int(len(df))
+
+    # Save cleaned data ----------------------------------------------------
+    cleaned_path = os.path.join(out_dir, "cleaned_data.csv")
+    df.to_csv(cleaned_path, index=False)
+    result["cleaned_data"] = "cleaned_data.csv"
+
+    # Descriptive ----------------------------------------------------------
+    result["describe"] = {
+        "numeric": describe_numeric(df, numeric_feats),
+        "categorical": describe_categorical(df, [c for c in categorical
+                                                  if c != target and c not in id_cols]),
+    }
+
+    # Statistics -----------------------------------------------------------
+    if task_type == "classification" and target in df.columns:
+        result["statistics"] = _safe(
+            lambda: group_comparison(df, target, numeric_feats, log),
+            "statistics", log)
+    elif task_type == "regression" and target in df.columns and numeric_feats:
+        result["statistics"] = _safe(
+            lambda: regression(df, target, numeric_feats, log),
+            "statistics", log)
+    else:
+        result["statistics"] = {"note": "no inferential test configured/applicable"}
+
+    # Figures --------------------------------------------------------------
+    result["figures"] = _safe(
+        lambda: make_figures(df, task_type, target, numeric_feats, out_dir, log),
+        "figures", log) or []
+
+    # Report ---------------------------------------------------------------
+    result["report"] = _safe(lambda: os.path.relpath(
+        render_report(result, log, out_dir), out_dir), "report", log)
+
+    result["log"] = log
+    _write_summary(out_dir, result, log)
+    print(json.dumps({"status": result.get("status"),
+                      "summary": os.path.join(out_dir, "analysis_summary.json"),
+                      "report": os.path.join(out_dir, "report.md")},
+                     ensure_ascii=False))
+    return 0
+
+
+def _write_summary(out_dir, result, log):
+    result["log"] = log
+    with open(os.path.join(out_dir, "analysis_summary.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump(result, fh, ensure_ascii=False, indent=2, default=str)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

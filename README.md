@@ -13,3 +13,9 @@
 → 作品目录：[`statistical-analysis-skill/`](statistical-analysis-skill/)
 
 入口文件：[`statistical-analysis-skill/SKILL.md`](statistical-analysis-skill/SKILL.md)
+
+## 科研多步骤数据分析（agent-6aefb2fd）
+
+→ 作品目录：[`scientific-data-analysis-skill/`](scientific-data-analysis-skill/)
+
+入口文件：[`scientific-data-analysis-skill/SKILL.md`](scientific-data-analysis-skill/SKILL.md)

@@ -1,0 +1,23 @@
+{
+  "_comment": "Illustrative config for scripts/run_analysis.py. This is a usage example, not a formal case answer.",
+  "input": {
+    "path": "/input/data.csv",
+    "type": "auto",
+    "table": null,
+    "sep": null,
+    "encoding": "utf-8"
+  },
+  "task": {
+    "type": "regression",
+    "target": "target_column",
+    "id_columns": ["sample_id"]
+  },
+  "cleaning": {
+    "drop_duplicates": false,
+    "missing_policy": "report",
+    "outlier_method": "iqr",
+    "outlier_threshold": 1.5,
+    "outlier_policy": "report"
+  },
+  "output_dir": "/app/work/analysis"
+}
