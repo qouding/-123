@@ -16,8 +16,13 @@ No network. The input file is never modified.
 
 Usage:
   python data_audit.py --input data.csv --out audit.json
-  python data_audit.py --input data.sqlite --table concrete --out audit.json
+  python data_audit.py --input data.sqlite --table measurements --out audit.json
   python data_audit.py --input data.csv --out audit.json --cleaned clean.csv --changelog changes.csv
+  # Only when the task/data dictionary explicitly defines duplicate records:
+  python data_audit.py --input data.csv --out audit.json --cleaned clean.csv --deduplicate
+
+Identical measurement rows are retained by default: they may be independent
+samples. Duplicate counts are reported, never used as an automatic deletion rule.
 """
 from __future__ import annotations
 
@@ -47,7 +52,8 @@ def load_table(path: str, table: Optional[str], sheet: Optional[str] = None) -> 
             if not names:
                 raise ValueError("SQLite database contains no tables")
             table = names[0]
-        df = pd.read_sql_query(f"SELECT * FROM {table}", con)
+        quoted = table.replace('"', '""')
+        df = pd.read_sql_query(f'SELECT * FROM "{quoted}"', con)
         con.close()
         return df
     if low.endswith(".tsv"):
@@ -117,14 +123,16 @@ def audit(df: pd.DataFrame) -> Dict[str, Any]:
 
 
 def write_changelog(df: pd.DataFrame, removed_mask: pd.Series, path: str) -> None:
-    """Record which rows were removed and by what rule."""
+    """Record removed rows, their original values, and the authorized rule."""
     rows: List[Dict[str, str]] = []
     for idx in df.index[removed_mask]:
+        original = {str(k): ("" if pd.isna(v) else str(v)) for k, v in df.loc[idx].items()}
         rows.append({"row": str(idx), "column": "(all columns)",
-                     "before": "duplicate row", "after": "removed",
-                     "rule": "drop_duplicates(keep='first')"})
+                     "before": json.dumps(original, ensure_ascii=False), "after": "removed",
+                     "rule": "drop_duplicates(keep='first')",
+                     "reason": "explicit --deduplicate; authorization must be recorded in audit.json"})
     with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=["row", "column", "before", "after", "rule"])
+        w = csv.DictWriter(fh, fieldnames=["row", "column", "before", "after", "rule", "reason"])
         w.writeheader()
         w.writerows(rows)
 
@@ -137,6 +145,8 @@ def main(argv: List[str]) -> int:
     p.add_argument("--out", required=True, help="JSON audit report")
     p.add_argument("--cleaned", default=None, help="optional cleaned CSV output")
     p.add_argument("--changelog", default=None, help="optional change-log CSV output")
+    p.add_argument("--deduplicate", action="store_true",
+                   help="remove exact duplicate rows only when explicitly authorized")
     args = p.parse_args(argv)
 
     df = load_table(args.input, args.table, args.sheet)
@@ -147,11 +157,12 @@ def main(argv: List[str]) -> int:
         json.dump(report, fh, ensure_ascii=False, indent=2)
 
     if args.cleaned:
-        # Default cleaning is conservative: drop exact duplicate rows only.
-        dup_mask = df.duplicated(keep="first")
-        cleaned = df[~dup_mask]
+        # Identical rows are independent samples unless an explicit rule says otherwise.
+        dup_mask = df.duplicated(keep="first") if args.deduplicate else pd.Series(False, index=df.index)
+        cleaned = df.loc[~dup_mask]
         cleaned.to_csv(args.cleaned, index=False)
-        report["cleaned_rows"] = int(dup_mask.sum())
+        report["duplicate_policy"] = "explicit_drop" if args.deduplicate else "retain"
+        report["removed_rows"] = int(dup_mask.sum())
         report["removed_row_index"] = [str(i) for i in df.index[dup_mask].tolist()]
         if args.changelog:
             write_changelog(df, dup_mask, args.changelog)
