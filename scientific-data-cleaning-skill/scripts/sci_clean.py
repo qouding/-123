@@ -255,14 +255,17 @@ def normalize_number(value):
     m = _NUM_RE.match(s)
     if not m:
         return None
-    int_part = m.group(1)
+    int_part = m.group(1) or ""
     frac_part = m.group(2)
     exp_part = m.group(3)
     unit = m.group(4).strip()
-    digits = (int_part or "0").replace(",", "").replace(" ", "")
-    if digits in ("", "+", "-"):
+    int_digits = re.sub(r"[\s,]", "", int_part)
+    # 必须至少有一个数字（"P01"、"day0"、"x" 之类不是数值）
+    if not int_digits and frac_part is None:
         return None
-    num_str = digits
+    if not int_digits:
+        int_digits = "0"
+    num_str = int_digits
     if frac_part is not None:
         num_str += "." + frac_part
     try:
