@@ -47,6 +47,7 @@
 | 分类 | 2×2 | — | 期望频数<5 | Fisher 精确检验 |
 | 连续×连续 | — | — | 线性+双变量正态 | Pearson r |
 | 连续×连续 | — | — | 否则 | Spearman ρ |
+| 连续结局×多个连续预测 | — | — | 残差近似正态+线性 | OLS 回归（系数 SE/t/p/CI、R²、F） |
 
 Welch ANOVA 公式（各组 nᵢ、均值 mᵢ、方差 vᵢ、权重 wᵢ=nᵢ/vᵢ）：
 
@@ -69,8 +70,25 @@ df1 = k−1, df2 = 1/[3/(k²−1)·λ]
 | Kruskal-Wallis | ε² | (H−k+1)/(n−k) | 0.01/0.06/0.14 |
 | 相关 | Pearson r / Spearman ρ | — | 0.1/0.3/0.5 |
 | 分类关联 | Cramér's V | √(χ²/(n·min(r−1,c−1))) | 0.1/0.3/0.5 |
+| 回归解释比例 | R² / 调整 R² | 1−SS_res/SS_tot；1−(1−R²)(n−1)/(n−k−1) | 0.02/0.13/0.26（Cohen 建议，粗略） |
 
 阈值仅为「粗略参考」，实际意义须结合领域背景与 CI 上下限判断。
+
+### 5.1 最小二乘回归（OLS）公式
+
+对 X（n×p，可含截距）与 y：
+
+```
+β = (XᵀX)⁻¹Xᵀy
+残差 e = y − Xβ；s² = eᵀe/(n−k)（k 为参数个数，含截距）
+SE(β) = √(diag((XᵀX)⁻¹)·s²)
+t = β/SE(β)；p = 2·P(T > |t|, df=n−k)
+系数 95% CI = β ± t_{0.975,n−k}·SE(β)
+R² = 1 − SS_res/SS_tot；调整 R² = 1 − (1−R²)(n−1)/(n−k−1)
+F = [(SS_tot−SS_res)/(k−1)] / [SS_res/(n−k)]
+```
+
+实现见 `scripts/stats_lib.py::linear_regression`（仅 numpy/scipy，无 statsmodels）。
 
 ## 6. 置信区间
 

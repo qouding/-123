@@ -353,6 +353,64 @@ def benjamini_hochberg(p_values: Sequence[float]) -> List[float]:
 
 
 # --------------------------------------------------------------------------- #
+# Linear regression (OLS via normal equations; no statsmodels required)
+# --------------------------------------------------------------------------- #
+
+def linear_regression(X, y, feature_names=None, intercept: bool = True, alpha: float = 0.05) -> dict:
+    """Ordinary least squares on continuous predictors.
+
+    Returns per-coefficient estimate, SE, t, p, and (1-alpha) CI, plus
+    R^2, adjusted R^2, F statistic and its p-value. Missing rows are dropped
+    (pairwise complete for the design matrix and outcome).
+    """
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float).ravel()
+    if X.ndim == 1:
+        X = X.reshape(-1, 1)
+    mask = ~np.isnan(y)
+    if X.shape[1] >= 1:
+        mask = mask & ~np.any(np.isnan(X), axis=1)
+    X, y = X[mask], y[mask]
+    n = int(len(y))
+    if feature_names is None:
+        feature_names = [f"x{i + 1}" for i in range(X.shape[1])]
+    if intercept:
+        Xd = np.column_stack([np.ones(n), X]) if n else X
+        names = ["intercept"] + list(feature_names)
+    else:
+        Xd = X
+        names = list(feature_names)
+    k = int(Xd.shape[1])
+    if n <= k:
+        return {"error": "insufficient data: n <= number of parameters", "n": n, "k": k}
+    beta, *_ = np.linalg.lstsq(Xd, y, rcond=None)
+    resid = y - Xd @ beta
+    dof = n - k
+    s2 = float(resid @ resid) / dof
+    xtx_inv = np.linalg.pinv(Xd.T @ Xd)
+    se = np.sqrt(np.diag(xtx_inv) * s2)
+    tvals = beta / se
+    pvals = 2.0 * stats.t.sf(np.abs(tvals), dof)
+    tcrit = stats.t.ppf(1 - alpha / 2, dof)
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    ss_res = float(resid @ resid)
+    r2 = float(1 - ss_res / ss_tot) if ss_tot > 0 else float("nan")
+    adj_r2 = float(1 - (1 - r2) * (n - 1) / (n - k - 1)) if n - k - 1 > 0 else float("nan")
+    f = float((ss_tot - ss_res) / (k - 1) / (ss_res / dof)) if (k > 1 and dof > 0 and ss_res > 0) else float("nan")
+    f_p = float(stats.f.sf(f, k - 1, dof))
+    return {
+        "n": n, "k": k, "dof": dof,
+        "coefficients": [
+            {"name": nm, "estimate": float(b), "se": float(s), "t": float(t),
+             "p_value": float(p), "ci_low": float(b - tcrit * s), "ci_high": float(b + tcrit * s)}
+            for nm, b, s, t, p in zip(names, beta, se, tvals, pvals)
+        ],
+        "r_squared": r2, "adjusted_r_squared": adj_r2,
+        "f_statistic": f, "f_p_value": f_p,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Test selection
 # --------------------------------------------------------------------------- #
 

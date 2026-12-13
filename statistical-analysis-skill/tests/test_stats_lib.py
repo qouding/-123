@@ -93,8 +93,21 @@ def test_select_test():
                          {"groups": [{"conclusion": "non_normal"}] * 3}, homo) == "kruskal_wallis")
 
 
+def test_linear_regression():
+    # y = 2 + 3x exactly -> intercept 2, slope 3, R^2 = 1
+    x = np.array([0.0, 1.0, 2.0, 3.0])
+    y = 2.0 + 3.0 * x
+    r = SL.linear_regression(x, y, feature_names=["x"])
+    check("regression intercept", approx(r["coefficients"][0]["estimate"], 2.0))
+    check("regression slope", approx(r["coefficients"][1]["estimate"], 3.0))
+    check("regression r2=1", approx(r["r_squared"], 1.0))
+    check("regression n", r["n"] == 4)
+    check("regression has CI", r["coefficients"][1]["ci_low"] is not None)
+
+
 if __name__ == "__main__":
     for fn in [test_cohens_d, test_holm, test_bh, test_pearson_r_ci, test_cramers_v,
-               test_eta_squared, test_anova, test_outliers_and_missing, test_select_test]:
+               test_eta_squared, test_anova, test_outliers_and_missing, test_select_test,
+               test_linear_regression]:
         fn()
     print(f"\n{PASS} checks passed.")

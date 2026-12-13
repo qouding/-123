@@ -88,8 +88,8 @@ python scripts/compare_baseline.py    # 生成基础 vs Skill 对照（公开 Ir
 ## 四、方法论要点
 
 1. **先读数据字典与约束，再动数据**；原始文件是事实依据。
-2. **方法由数据分布、样本量与设计结构决定**：正态性（Shapiro-Wilk）+ 方差齐性（Levene）→ 决策表选 t / Welch / Mann-Whitney / ANOVA / Welch ANOVA / Kruskal-Wallis / 配对 / Friedman / χ² / Fisher / Pearson / Spearman。
-3. **效应量 + 置信区间**：Cohen's d / Hedges' g / 秩双列相关 / η² / ε² / Cramér's V / Pearson r，附 95% CI 与方向。
+2. **方法由数据分布、样本量与设计结构决定**：正态性（Shapiro-Wilk）+ 方差齐性（Levene）→ 决策表选 t / Welch / Mann-Whitney / ANOVA / Welch ANOVA / Kruskal-Wallis / 配对 / Friedman / χ² / Fisher / Pearson / Spearman；连续结局 × 多个连续预测变量用 OLS 回归（系数 SE/t/p/CI、R²、调整 R²、F）。
+3. **效应量 + 置信区间**：Cohen's d / Hedges' g / 秩双列相关 / η² / ε² / Cramér's V / Pearson r / R²，附 95% CI 与方向。
 4. **结果解读**：区分统计显著与实际意义，标注适用条件与剩余不确定性；p<0.05 不写「证明有效」。
 
 ## 五、结果契约（result.json）

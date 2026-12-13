@@ -200,6 +200,19 @@ def run_correlate(df, outcome_cols):
     return {"correlation_matrix": corr.round(4).to_dict(), "pairs": pairs}
 
 
+def run_regression(df, outcome_cols, predictors):
+    """OLS regression of each outcome on the given predictor columns."""
+    results = []
+    for target in outcome_cols:
+        if target in predictors:
+            continue
+        X = df[predictors].apply(pd.to_numeric, errors="coerce").to_numpy()
+        y = pd.to_numeric(df[target], errors="coerce").to_numpy()
+        fit = SL.linear_regression(X, y, feature_names=predictors)
+        results.append({"outcome": target, "predictors": predictors, "model": fit})
+    return results
+
+
 def build_report(result):
     """Render a compact, human-readable report.md from the result dict."""
     lines = [f"# 统计分析报告：{result.get('case_id')}", ""]
@@ -222,6 +235,15 @@ def build_report(result):
         for a in analysis:
             if not isinstance(a, dict):
                 continue
+            if "model" in a:  # regression
+                m = a["model"]
+                lines.append(f"- 结局 `{a.get('outcome')}`（OLS，预测变量 {a.get('predictors')}）："
+                             f"R²={m.get('r_squared')}，调整 R²={m.get('adjusted_r_squared')}，"
+                             f"F={m.get('f_statistic')}，p={m.get('f_p_value')}")
+                for c in m.get("coefficients", []):
+                    lines.append(f"  · {c['name']}：b={c['estimate']}，p={c['p_value']}，"
+                                 f"95% CI [{c['ci_low']}, {c['ci_high']}]")
+                continue
             inf = a.get("inference") or {}
             eff = a.get("effect_size") or {}
             lines.append(f"- 结局 `{a.get('outcome')}`（组 {a.get('groups')}）："
@@ -236,6 +258,10 @@ def build_report(result):
             ci = p.get("ci") or {}
             lines.append(f"- {p.get('pair')}：r={inf.get('statistic')}，p={inf.get('p_value')}，"
                          f"95% CI [{ci.get('ci_low')}, {ci.get('ci_high')}]")
+    if result.get("interpretation"):
+        lines.append("")
+        lines.append("## 结果解释")
+        lines.append(str(result["interpretation"]))
     lines.append("")
     lines.append("## 不确定性与异常")
     lines.append(f"- uncertainty: {json.dumps(result.get('uncertainty'), ensure_ascii=False)}")
@@ -244,6 +270,88 @@ def build_report(result):
     lines.append("## 产物")
     lines.append("- `result.json`（结构化结果）、`cleaned_data.csv`（清洗后数据）、图表见 `figures` 字段。")
     return "\n".join(lines) + "\n"
+
+
+def build_interpretation(analysis):
+    """Generate a conservative, evidence-graded interpretation string."""
+    parts = []
+    if isinstance(analysis, list):
+        for a in analysis:
+            if not isinstance(a, dict):
+                continue
+            if "model" in a:  # regression
+                m = a["model"]
+                if m.get("r_squared") is None:
+                    continue
+                parts.append(
+                    f"回归模型（{a.get('outcome')} ~ {', '.join(a.get('predictors') or [])}）"
+                    f"整体 R²={m['r_squared']:.3f}、调整 R²={m['adjusted_r_squared']:.3f}"
+                    f"（F={m['f_statistic']:.2f}, p={m['f_p_value']:.3g}）。")
+                sig = [c for c in m.get("coefficients", [])
+                       if c.get("name") != "intercept" and c.get("p_value", 1) < 0.05]
+                if sig:
+                    parts.append("显著预测变量：" + "、".join(
+                        f"{c['name']}(b={c['estimate']:.3f}, 95%CI[{c['ci_low']:.3f},{c['ci_high']:.3f}])"
+                        for c in sig) + "。")
+                continue
+            inf = a.get("inference") or {}
+            eff = a.get("effect_size") or {}
+            if inf.get("p_value") is None:
+                continue
+            p = inf["p_value"]
+            verdict = "支持存在差异" if p < 0.05 else "未观察到有统计意义的差异"
+            part = f"{a.get('outcome')}：{verdict}（{inf.get('test')} p={p:.3g}）"
+            if eff.get("value") is not None:
+                part += f"，效应量 {eff.get('name')}={eff['value']:.3f}"
+                if eff.get("ci_low") is not None:
+                    part += f"（95% CI [{eff['ci_low']:.3f}, {eff['ci_high']:.3f}]）"
+            part += "。"
+            parts.append(part)
+    elif isinstance(analysis, dict) and "pairs" in analysis:
+        sig = [p for p in analysis["pairs"] if (p.get("inference") or {}).get("p_value", 1) < 0.05]
+        parts.append(f"相关分析：{len(sig)}/{len(analysis['pairs'])} 对变量相关显著（α=0.05）。")
+    return " ".join(parts) if parts else None
+
+
+def build_confidence_intervals(analysis):
+    """Collect per-outcome effect-size/coefficient CIs into the top-level field."""
+    out = {}
+    if isinstance(analysis, list):
+        for a in analysis:
+            if not isinstance(a, dict):
+                continue
+            key = a.get("outcome")
+            if "model" in a:
+                out[key] = {c["name"]: [c["ci_low"], c["ci_high"]]
+                            for c in a["model"].get("coefficients", [])}
+            else:
+                eff = a.get("effect_size") or {}
+                if eff.get("ci_low") is not None:
+                    out[key] = [eff["ci_low"], eff["ci_high"]]
+    elif isinstance(analysis, dict) and "pairs" in analysis:
+        for p in analysis["pairs"]:
+            ci = p.get("ci") or {}
+            out["-".join(p.get("pair", []))] = [ci.get("ci_low"), ci.get("ci_high")]
+    return out
+
+
+def contract_skeleton(contract):
+    """Recursively mirror a contract structure with None leaves."""
+    if isinstance(contract, dict):
+        return {k: contract_skeleton(v) for k, v in contract.items()}
+    if isinstance(contract, list):
+        return [contract_skeleton(v) if isinstance(v, (dict, list)) else None for v in contract]
+    return None
+
+
+def deep_merge(dst, src):
+    """Merge src into dst recursively; src values (computed) win over None leaves."""
+    for k, v in src.items():
+        if k in dst and isinstance(dst[k], dict) and isinstance(v, dict):
+            deep_merge(dst[k], v)
+        else:
+            dst[k] = v
+    return dst
 
 
 def main(argv=None):
@@ -290,7 +398,10 @@ def main(argv=None):
     figures = make_figures(df_dedup, [c for c in outcome_cols if c in df_dedup.columns], group_col, out_dir)
 
     task = cfg.get("task", "compare_groups" if group_col else "describe")
-    if task == "correlate":
+    if task == "regression":
+        predictors = list(cfg.get("predictors") or [c for c in numeric if c not in outcome_cols])
+        analysis = run_regression(df_dedup, outcome_cols, predictors)
+    elif task == "correlate":
         analysis = run_correlate(df_dedup, outcome_cols)
     elif task == "compare_groups" and group_col:
         analysis = run_compare(df_dedup, outcome_cols, group_col, design)
@@ -311,6 +422,8 @@ def main(argv=None):
         },
         "descriptive": descriptive,
         "analysis": analysis,
+        "interpretation": build_interpretation(analysis),
+        "confidence_intervals": build_confidence_intervals(analysis),
         "figures": figures,
         "code": {"scripts": ["scripts/analyze.py", "scripts/stats_lib.py"], "seed": args.seed,
                  "environment": {"python": sys.version.split()[0],
@@ -319,13 +432,12 @@ def main(argv=None):
         "anomalies": [],
     }
 
-    # Echo any declared output_contract keys verbatim into result.json so the
-    # submission never drops a required field. Computed values (above) win;
-    # missing contract fields are kept with a null so reviewers can see them.
+    # Echo any declared output_contract (flat or nested) verbatim into
+    # result.json so the submission never drops a required field. Computed
+    # values win; missing contract fields are kept as null leaves.
     contract = cfg.get("output_contract") or cfg.get("outputs") or cfg.get("required_fields")
     if isinstance(contract, dict):
-        for k in contract:
-            result.setdefault(k, None)
+        result = deep_merge(contract_skeleton(contract), result)
     elif isinstance(contract, list):
         for k in contract:
             if isinstance(k, str):
