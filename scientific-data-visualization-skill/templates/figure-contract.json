@@ -1,18 +1,24 @@
 {
-  "_comment": "Figure contract (manifest). Fill BEFORE plotting, ship next to the figure. This is a template, not an answer.",
+  "_comment": "Filled figure-contract EXAMPLE (template). Generate the empty skeleton with `figure_contract.py init`; fill every field BEFORE plotting, then check with `figure_contract.py check`. This is an illustration, not an answer.",
   "case_id": "<case_id>",
-  "analysis_goal": "distribution | comparison | trend | correlation | composition",
+  "chart_type": "bar",
+  "analysis_goal": "comparison",
   "variables": [
-    {"name": "<variable>", "role": "x|y|color|facet|size", "type": "continuous|ordered_categorical|unordered_categorical|time",
-     "unit": "<unit or null>", "transform": "none|log10|sqrt|z-score"}
+    {"name": "species", "role": "x", "type": "unordered_categorical", "unit": null},
+    {"name": "sepal_length", "role": "y", "type": "continuous", "unit": "cm"}
   ],
-  "chart": {"type": "<chart type>", "reason": "<why this type matches the data and goal>"},
-  "encoding": {"channel": "position|length|color|shape|facet", "mapping": "<variable -> channel>"},
-  "palette": {"hexes": ["#0072B2", "#E69F00", "#009E73"], "cvd_safe": true, "greyscale_note": "<redundant encoding if grey print required>"},
-  "error_bars": {"kind": "SD|SEM|95% CI|null", "n": 0, "declared": true},
-  "significance": {"test": "<test name>", "alpha": 0.05, "paired": false, "effect_size": "<e.g. Cohen d, r>"},
-  "axes": {"x_label": "<name (unit)>", "y_label": "<name (unit)>", "log_x": false, "log_y": false, "baseline_zero": true},
-  "panel_labels": ["a", "b"],
-  "export": {"width_cm": 8.9, "dpi": 300, "formats": ["pdf", "svg", "png"], "fonts_embedded": true},
-  "caption": "<standalone caption: source, n, error bars, test, significance>"
+  "x_label": "species",
+  "y_label": "sepal length (cm)",
+  "legend": "species",
+  "error_bar": {"kind": "SD", "n": 50, "declared": true},
+  "significance": {"test": "Welch t-test", "alpha": 0.05, "markers": "** *** ns", "effect_size": "Cohen's d"},
+  "palette": {"hexes": ["#0072B2", "#E69F00", "#009E73"], "cvd_safe": true, "greyscale_note": "shape-encoded if grey print required"},
+  "color_scale_range": "n/a (categorical colours, no continuous colour scale)",
+  "panel_labels": ["a"],
+  "caption": "Sepal length by species (n=50 each); error bars show SD; Welch t-test, significance * p<0.05 ** p<0.01 *** p<0.001 ns.",
+  "data_source": "iris.csv",
+  "export": {"width_cm": 8.9, "dpi": 300, "formats": ["pdf", "svg", "png"]},
+  "plotted_values": [
+    {"label": "setosa mean", "value": 5.006, "source_column": "sepal_length", "group_column": "species", "group_value": "setosa"}
+  ]
 }
