@@ -253,16 +253,21 @@ assumption-checked tests, renders figures and writes `report.md` +
 2. Run: `python3 <skill_dir>/scripts/run_analysis.py --config config.json`
    (use the actual skill directory path from step 1, not a literal
    `scripts/...` relative path).
-3. Read `analysis_summary.json` and `report.md`; verify the numbers; then build
-   `result.json` from the summary, adding the case's `output_contract` fields.
+3. Read `analysis_summary.json`, `report.md` and `result_draft.json`. The script
+   has already written `result_draft.json` with the full verifiable envelope
+   (inputs/cleaning/results/evidence/change_records/uncertainty/anomalies)
+   pre-filled. Copy it to `/app/output/result.json`, set the real `case_id`,
+   merge in every field required by the `output_contract`, and confirm `status`.
 4. Check completeness with `scripts/validate_result.py` (see the
    contract-compliance loop above) and fix any missing fields.
 
 Two scripts ship with this skill:
 
 - `scripts/run_analysis.py` — the analysis pipeline (provenance → cleaning →
-  statistics → figures → report).
+  statistics → figures → report → `result_draft.json`).
 - `scripts/validate_result.py` — the completeness checker for `result.json`.
+- `templates/result_template.json` — a manual fallback skeleton for `result.json`
+  when the script is not used.
 
 If the task needs something the script does not cover (a specific SQL query, a
 classifier, a custom chart), write that part yourself but keep the same

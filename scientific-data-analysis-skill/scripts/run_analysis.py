@@ -828,9 +828,12 @@ def main():
 
     result["log"] = log
     _write_summary(out_dir, result, log)
+    result["result_draft"] = _safe(
+        lambda: write_result_draft(out_dir, result, log), "result_draft", log)
     print(json.dumps({"status": result.get("status"),
                       "summary": os.path.join(out_dir, "analysis_summary.json"),
-                      "report": os.path.join(out_dir, "report.md")},
+                      "report": os.path.join(out_dir, "report.md"),
+                      "result_draft": os.path.join(out_dir, "result_draft.json")},
                      ensure_ascii=False))
     return 0
 
@@ -840,6 +843,68 @@ def _write_summary(out_dir, result, log):
     with open(os.path.join(out_dir, "analysis_summary.json"), "w",
               encoding="utf-8") as fh:
         json.dump(result, fh, ensure_ascii=False, indent=2, default=str)
+
+
+def write_result_draft(out_dir, result, log):
+    """Write a result.json draft with the full verifiable envelope pre-filled.
+
+    The agent copies this draft to /app/output/result.json, replaces the
+    `case_id` placeholder with the real value, merges in every field required
+    by the case's `output_contract`, and confirms `status`.
+    """
+    failures = [e for e in log if e.get("status") == "failed"]
+    anomalies = []
+    cl = result.get("cleaning", {})
+    if cl.get("missing"):
+        anomalies.append({"kind": "missing", "detail": cl["missing"]})
+    if cl.get("duplicates", {}).get("duplicate_rows"):
+        anomalies.append({"kind": "duplicates", "detail": cl["duplicates"]})
+    if cl.get("outliers"):
+        anomalies.append({"kind": "outliers", "detail": cl["outliers"]})
+    for e in failures:
+        anomalies.append({"kind": "failed_stage",
+                          "detail": f"{e.get('stage')}: {e.get('error')}"})
+
+    uncertainty = []
+    if result.get("target_heuristic"):
+        uncertainty.append({"kind": "assumption", "detail": result["target_heuristic"]})
+    if result.get("target_resolution"):
+        uncertainty.append({"kind": "assumption", "detail": result["target_resolution"]})
+
+    status = "failed" if result.get("status") == "failed" else \
+        ("partial" if failures else "ok")
+    src = result.get("source", {})
+
+    draft = {
+        "case_id": "<FILL_FROM_CASE>",
+        "status": status,
+        "inputs": {
+            "source": src.get("path"),
+            "sha256": src.get("sha256"),
+            "format": src.get("type"),
+            "table": src.get("table"),
+            "shape": result.get("shape"),
+        },
+        "task": {"type": result.get("task_type"), "target": result.get("target")},
+        "cleaning": cl,
+        "results": {
+            "describe": result.get("describe", {}),
+            "statistics": result.get("statistics", {}),
+        },
+        "evidence": {
+            "script": "scripts/run_analysis.py",
+            "report": result.get("report"),
+            "cleaned_data": result.get("cleaned_data"),
+            "figures": [f.get("file") for f in result.get("figures", [])],
+        },
+        "change_records": result.get("change_log", []),
+        "uncertainty": uncertainty,
+        "anomalies": anomalies,
+    }
+    path = os.path.join(out_dir, "result_draft.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(draft, fh, ensure_ascii=False, indent=2, default=str)
+    return "result_draft.json"
 
 
 if __name__ == "__main__":

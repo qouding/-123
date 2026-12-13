@@ -16,9 +16,10 @@ assumption checks; the final result is validated against the case's
 | Path | Purpose |
 |---|---|
 | `SKILL.md` | The skill itself (pipeline, rules, failure handling, checklist). |
-| `scripts/run_analysis.py` | Deterministic analysis pipeline (CSV / SQLite). |
+| `scripts/run_analysis.py` | Deterministic analysis pipeline (CSV / SQLite); also writes `result_draft.json`. |
 | `scripts/validate_result.py` | Completeness checker for `result.json`. |
 | `templates/report_template.md` | Fallback report skeleton. |
+| `templates/result_template.json` | Fallback `result.json` skeleton. |
 | `examples/` | Minimal call example + illustrative output (marked as example). |
 
 ## Requirements
@@ -45,14 +46,15 @@ EOF
 # 2. Run the pipeline.
 python3 scripts/run_analysis.py --config config.json
 
-# 3. Build result.json (add the case's output_contract fields), then check it.
+# 3. Build result.json from result_draft.json (set case_id, merge the case's
+#    output_contract fields), then check it.
 python3 scripts/validate_result.py --result /app/output/result.json \
     --required ./required_fields.json
 ```
 
 `run_analysis.py` writes `analysis_summary.json` (machine-readable), `report.md`
-(numbers written from the same run), `cleaned_data.csv`, and `figures/*.png`
-under `output_dir`.
+(numbers written from the same run), `cleaned_data.csv`, `figures/*.png`, and
+`result_draft.json` (a pre-filled `result.json` envelope) under `output_dir`.
 
 ## When it applies / when it does not
 

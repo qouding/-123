@@ -1,0 +1,40 @@
+{
+  "_comment": "Default result.json skeleton. Copy to /app/output/result.json, replace every placeholder, and merge in ALL fields required by the case's output_contract. Never leave a required field null/missing.",
+  "case_id": "<from /input/case.json>",
+  "status": "ok | partial | failed",
+  "inputs": {
+    "source": "<absolute path to input file>",
+    "sha256": "<sha256 if computable>",
+    "format": "<csv | sqlite | ...>",
+    "table": "<sqlite table name or null>",
+    "shape": [0, 0]
+  },
+  "task": {
+    "type": "<regression | classification | describe>",
+    "target": "<target column or null>"
+  },
+  "cleaning": {
+    "missing": {},
+    "duplicates": {},
+    "outliers": {}
+  },
+  "results": {
+    "describe": {},
+    "statistics": {}
+  },
+  "evidence": {
+    "script": "<relative path to the script/code>",
+    "report": "<relative path to report.md>",
+    "cleaned_data": "<relative path to cleaned data>",
+    "figures": ["<relative path ...>"]
+  },
+  "change_records": [
+    {"step": "<step name>", "rule": "<rule/method>", "impact": "<rows_before -> rows_after, columns>"}
+  ],
+  "uncertainty": [
+    {"kind": "<assumption | limitation>", "detail": "<...>"}
+  ],
+  "anomalies": [
+    {"kind": "<missing | duplicates | outliers | failed_stage>", "detail": "<...>"}
+  ]
+}
