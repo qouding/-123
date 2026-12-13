@@ -621,6 +621,12 @@ class CaseRunner:
                       "raw_manifest": "raw_manifest.json", "materials": self.materials},
             "output_contract": self.output_contract,
             "summary": summary,
+            "results": {
+                "n_rows_clean": int(len(self.df)),
+                "fields": self.report.get("fields", {}),
+                "change_summary": self.report.get("change_summary", {}),
+                "report_consistent": self.report_ok,
+            },
             "artifacts": self.artifact_paths,
             "uncertainty": self.uncertainty,
             "changes": [f"{c['action']}:{c['field']}" for c in self.change_records[:200]],
