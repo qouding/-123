@@ -32,16 +32,10 @@
 
 入口文件：[`series-figure-consistency-skill/SKILL.md`](series-figure-consistency-skill/SKILL.md)
 
-## 科研绘图·规范导出与文件检查（challenge-aa714625）
+## 学术 PPT 模板与格式适配（ppt-710fbc72）
 
-→ 作品目录：[`scientific-artwork-export-preflight/`](scientific-artwork-export-preflight/)
+→ 作品目录：[`academic-ppt-template-skill/`](academic-ppt-template-skill/)
 
-入口文件：[`scientific-artwork-export-preflight/SKILL.md`](scientific-artwork-export-preflight/SKILL.md)
+入口文件：[`academic-ppt-template-skill/SKILL.md`](academic-ppt-template-skill/SKILL.md)
 
-## 学术 PPT 生成与编辑（ppt-6ad93034）
-
-→ 作品目录：[`academic-ppt-skill/`](academic-ppt-skill/)
-
-入口文件：[`academic-ppt-skill/SKILL.md`](academic-ppt-skill/SKILL.md)
-
-内容：证据约束的页级规划、模板安全建稿与局部编辑、PPT 可见数值核验、PDF/PNG 渲染质检、逐页版本 diff 与交付合同审计。
+说明：真实母版/版式继承、页级证据映射、可编辑 PPTX 构建、PDF/PNG 渲染与 20 项合成回归自测；不包含正式案例预制答案。
