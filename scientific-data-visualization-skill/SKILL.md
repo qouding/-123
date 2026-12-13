@@ -41,6 +41,7 @@ SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"
 
 - [ ] `result.json` 存在，含原始 `case_id` + 全部 `output_contract` 字段（非占位、非空），`status ∈ {ok, partial, failed}` 诚实标注；
 - [ ] 至少一份图件（PDF/SVG + PNG ≥300 dpi）+ 对应绘图脚本 + 独立可读图注；
+- [ ] 每张图有**图件契约** `figure_contract.json`（画前填、画后查，§2 第 5/7 步）；
 - [ ] 数据口径记录（`audit.json` + `change-log.csv`，若做过清洗）；
 - [ ] 未完成的部分在 `limitations`/`status` 点名，不假装完成。
 
@@ -82,12 +83,32 @@ python "$SKILL_DIR/scripts/vizlib.py" suggest --goal <distribution|compare|trend
 
 ### 第 4 步 [核心] 统计口径（验假设，声明误差线）
 
-- 检验前先验假设：正态性（Shapiro-Wilk/直方图+QQ）、方差齐性（Levene）、样本量。
+用 `stats_helper.py` 从数据**重算**图件要用的统计量（绝不手填）：
+
+```bash
+python "$SKILL_DIR/scripts/stats_helper.py" summarize --data <数据> --column <数值列> --out /app/work/stats.json
+# 分组比较：
+python "$SKILL_DIR/scripts/stats_helper.py" summarize --data <数据> --column <数值列> --group <类别列> --out /app/work/stats.json
+```
+
+它输出 n、mean、SD、SEM、95% CI、Shapiro-Wilk 正态性、Levene 方差齐性、Welch t 检验、Cohen's d 与推荐误差线。据此：
+
 - 误差线必须先声明 **SD / SEM / CI** 及 n；n<2 不画，n 小优先 SD 或散点。
 - p 值必须配**效应量 + 区间**（Cohen's d、r、均值差 CI）；显著性 `* ** *** ns` 对应真实检验。
 - 写清检验名、单/双侧、是否配对、alpha。
 
-### 第 5 步 [核心] 编码 + 绘图 + 图注 + 导出
+### 第 5 步 [核心] 编码 + 绘图 + 图注 + 导出（先立契约再画）
+
+**每张图先填契约**（强制，保证完整性可查）：
+
+```bash
+python "$SKILL_DIR/scripts/figure_contract.py" init --out /app/work/figure_contract.json
+# 用编辑器填入：case_id、chart_type、analysis_goal、x/y_label(含单位)、legend、
+# error_bar(kind+n+declared)、significance(test+alpha+markers+effect_size)、palette、
+# color_scale_range、panel_labels、caption、data_source、plotted_values
+```
+
+再绘图并导出：
 
 ```python
 import sys; sys.path.insert(0, "$SKILL_DIR/scripts")
@@ -111,21 +132,24 @@ save_figure(fig, "/app/output/<图名>", width_cm=8.9, dpi=300)
 python "$SKILL_DIR/scripts/contract.py" verify --case /input/case.json --result /app/output/result.json
 ```
 
-### 第 7 步 [增强] 成图质检 + 溯源/增益测量（时间允许）
+### 第 7 步 [增强] 成图质检 + 契约校验 + 溯源/增益测量（时间允许）
 
 ```bash
+python "$SKILL_DIR/scripts/figure_contract.py" check --contract /app/work/figure_contract.json --data /app/work/cleaned.csv
 python "$SKILL_DIR/scripts/figure_qa.py" --png <图>.png --pdf <图>.pdf --svg <图>.svg \
     --width-cm 8.9 --palette '#0072B2,#E69F00,#009E73' --out /app/work/qa.json
 python "$SKILL_DIR/scripts/gain_check.py" --answer /app/output/result.json \
     --source /input --out /app/work/gain.json
 ```
 
-`gain_check` 输出 `grounding`（答案中的数值有多少能溯源到源数据，未溯源者单独列出——**不静默圆整**）与 `coverage`（结论句有多少被源材料支持；"not reported/未检测"类诚实的局限单独归为 `explicit_limitations`）。在**目标物理尺寸**肉眼复查一次（不放大 300%）。
+- `figure_contract check` 校验图件要素齐全（标目/单位/图例/误差线/显著性/色标/图注/面板编号/导出）并把 `plotted_values` 与源数据逐值核对（支持按分组过滤）。
+- `gain_check` 输出 `grounding`（答案数值溯源比例，未溯源者单独列出——**不静默圆整**）与 `coverage`（结论被源材料支持比例；"not reported/未检测"类诚实局限归为 `explicit_limitations`）。
+- 在**目标物理尺寸**肉眼复查一次（不放大 300%）。
 
 ### 第 8 步 [增强] 一致性核对与复现证据
 
 - 图上每个视觉元素 ↔ 源数据逐项核对：数值、轴类型/刻度、单位、图例与系列、误差线含义、显著性、色标范围。
-- 复现证据齐备：原始快照、规则表、`change-log.csv`、绘图脚本、`audit.json`、`qa.json`、`gain.json`、软件版本、随机种子。报告数字必须与结果表同源。
+- 复现证据齐备：原始快照、规则表、`change-log.csv`、绘图脚本、`audit.json`、`qa.json`、`gain.json`、`stats.json`、`figure_contract.json`、软件版本、随机种子。报告数字必须与结果表同源。
 
 ## 3. 图表选择决策表
 
@@ -169,8 +193,11 @@ SKILL_DIR="$PWD/.."   # 示例场景；运行时为 /skills/weekly-skill
 python "$SKILL_DIR/scripts/contract.py" extract --case "$SKILL_DIR/examples/case.json"
 python "$SKILL_DIR/scripts/contract.py" skeleton --case "$SKILL_DIR/examples/case.json" --out /tmp/result-skeleton.json
 python "$SKILL_DIR/scripts/data_audit.py" --input "$SKILL_DIR/examples/material/synthetic-data.csv" --out /tmp/audit.json
+python "$SKILL_DIR/scripts/stats_helper.py" summarize --data "$SKILL_DIR/examples/material/synthetic-data.csv" --column yield_pct --group run --out /tmp/stats.json
 python "$SKILL_DIR/scripts/vizlib.py" suggest --goal compare --x categorical --y continuous
-# 绘图、导出、质检、增益测量后：
+python "$SKILL_DIR/scripts/figure_contract.py" init --out /tmp/figure_contract.json
+# 填契约后绘图、导出；再质检、增益测量、契约校验：
+python "$SKILL_DIR/scripts/figure_contract.py" check --contract /tmp/figure_contract.json --data "$SKILL_DIR/examples/material/synthetic-data.csv"
 python "$SKILL_DIR/scripts/figure_qa.py" --png <图>.png --pdf <图>.pdf --width-cm 8.9 --out /tmp/qa.json
 python "$SKILL_DIR/scripts/gain_check.py" --answer /tmp/result.json --source "$SKILL_DIR/examples" --out /tmp/gain.json
 python "$SKILL_DIR/scripts/contract.py" verify --case "$SKILL_DIR/examples/case.json" --result /tmp/result.json
@@ -184,14 +211,16 @@ python "$SKILL_DIR/scripts/contract.py" verify --case "$SKILL_DIR/examples/case.
 |---|---|
 | `scripts/contract.py` | 读契约 / 生成 result 骨架 / 校验 result.json |
 | `scripts/data_audit.py` | 缺失/零/重复/异常/类别基数审计 + 变更日志 |
+| `scripts/stats_helper.py` | 从数据重算 n/mean/SD/SEM/CI/正态性/方差齐性/t 检验/效应量/推荐误差线 |
 | `scripts/vizlib.py` | 配色、灰度检查、选型建议、误差线、显著性、样式、导出、图注、坐标轴检查 |
+| `scripts/figure_contract.py` | 图件契约 init/check：要素齐全校验 + plotted_values 与源数据逐值核对 |
 | `scripts/figure_qa.py` | 导出后质检：存在性、分辨率、字体嵌入、占位符、配色灰度 |
 | `scripts/gain_check.py` | 溯源/增益测量：grounding、coverage、与基线答案的 delta |
-| `tests/self_test.py` | 20 项确定性自测（含 5 个负例对照），离线可复跑 |
+| `tests/self_test.py` | 确定性自测（含负例对照），离线可复跑 |
 | `templates/` | `figure-contract.json`、`change-log.csv`、`result-skeleton.json` |
 | `examples/` | 合成接口示例（非答案） |
 
-依赖：Python 3.10+；`numpy`/`pandas`/`matplotlib`（平台 `scientific-python` 工具链）；`contract.py`、`gain_check.py`、`figure_qa.py` 仅标准库。无网络、无 pip、无个人文件依赖。自测：`python "$SKILL_DIR/tests/self_test.py"`（0 失败退出）。
+依赖：Python 3.10+；`numpy`/`pandas`/`matplotlib`/`scipy`（平台 `scientific-python` 工具链）；`contract.py`、`gain_check.py`、`figure_qa.py`、`figure_contract.py` 仅标准库。无网络、无 pip、无个人文件依赖。自测：`python "$SKILL_DIR/tests/self_test.py"`（0 失败退出）。
 
 ## 9. 维护
 
