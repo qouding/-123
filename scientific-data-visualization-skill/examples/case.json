@@ -1,0 +1,12 @@
+{
+  "case_id": "SYNTHETIC-EXAMPLE-0001",
+  "title": "Synthetic interface example (not a formal case, not an answer)",
+  "output_contract": {
+    "summary": "string",
+    "key_findings": ["string"],
+    "evidence_map": [{"claim": "string", "source_file": "string", "locator": "string"}],
+    "limitations": ["string"],
+    "confidence": "low|medium|high"
+  },
+  "deliverables": ["findings.csv", "figure_comparison.png", "figure_comparison.pdf"]
+}

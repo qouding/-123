@@ -32,6 +32,9 @@
 | `encoding_fixes` | 额外乱码映射 |
 | `drop_columns` | 待删除列 |
 | `keep` | 去重保留策略 `first`/`last` |
+| `statistics` | `true` 时生成描述性统计（只描述样本，不推断总体） |
+| `chart` | `{"column","kind","bins"}` 生成简单图（histogram/bar，非出版级） |
+| `sql` | 只读 SQL 查询（仅材料含 .db/.sqlite 且工单要求时） |
 
 ## 输出应用记录（applied rules）Schema
 

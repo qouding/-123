@@ -31,7 +31,7 @@
 
 ### 附带资源
 
-- `scripts/clean_case.py`：一键流水线（读 case.json → 快照 → 清洗 → 质量报告 → result.json + 契约/一致性自检）。
+- `scripts/clean_case.py`：一键流水线（读 case.json → 快照 → 清洗 → 质量报告 → result.json + 契约/一致性自检），并按工单要求可选产出**描述性统计**（statistics.json，不做推断统计）、**简单图表**（figures/*.png）与**只读数据库查询**（query_result.csv + query.sql）。
 - `scripts/sci_clean.py`：可导入清洗工具库（编码嗅探、乱码修复、缺失分类、数值规范化、单位换算、主键去重、质量报告与自检）。
 - `references/`：数据字典、规则表、变更日志、质量报告、编码乱码、单位换算六份规范/模板。
 

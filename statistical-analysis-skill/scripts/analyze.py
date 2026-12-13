@@ -57,7 +57,14 @@ def load_data(cfg: dict) -> pd.DataFrame:
             if "query" in data:
                 df = pd.read_sql_query(data["query"], con)
             else:
-                table = data["table"]
+                table = data.get("table")
+                if not table:
+                    tables = [r[0] for r in con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+                    if not tables:
+                        con.close()
+                        raise ValueError(f"no data table found in {data['db']}")
+                    table = tables[0]
                 df = pd.read_sql_query(f'SELECT * FROM "{table}"', con)
             con.close()
             return df
@@ -193,6 +200,52 @@ def run_correlate(df, outcome_cols):
     return {"correlation_matrix": corr.round(4).to_dict(), "pairs": pairs}
 
 
+def build_report(result):
+    """Render a compact, human-readable report.md from the result dict."""
+    lines = [f"# 统计分析报告：{result.get('case_id')}", ""]
+    lines.append(f"- 状态：`{result.get('status')}`；原始行数 {result['input'].get('n_rows_raw')}，"
+                 f"清洗后行数 {result['cleaning'].get('n_rows_final')}")
+    dup = result["cleaning"]["duplicates"]
+    mis = result["cleaning"]["missing"]
+    lines.append(f"- 缺失：{json.dumps(mis.get('per_column'), ensure_ascii=False)}；"
+                 f"去重：{dup.get('removed')} 行；方法：{mis.get('method')}")
+    lines.append("")
+    lines.append("## 描述统计（节选）")
+    for col, d in (result.get("descriptive") or {}).items():
+        if isinstance(d, dict) and d.get("n") is not None:
+            lines.append(f"- **{col}**：n={d['n']}，mean={d['mean']}，sd={d['sd']}，"
+                         f"median={d['median']}，IQR={d['iqr']}")
+    lines.append("")
+    analysis = result.get("analysis")
+    if isinstance(analysis, list):
+        lines.append("## 推断与效应量")
+        for a in analysis:
+            if not isinstance(a, dict):
+                continue
+            inf = a.get("inference") or {}
+            eff = a.get("effect_size") or {}
+            lines.append(f"- 结局 `{a.get('outcome')}`（组 {a.get('groups')}）："
+                         f"检验 {inf.get('test')}，p={inf.get('p_value')}")
+            if eff:
+                lines.append(f"  效应量 {eff.get('name')}={eff.get('value')}，"
+                             f"95% CI [{eff.get('ci_low')}, {eff.get('ci_high')}]")
+    elif isinstance(analysis, dict) and "pairs" in analysis:
+        lines.append("## 相关分析")
+        for p in analysis["pairs"]:
+            inf = p.get("inference") or {}
+            ci = p.get("ci") or {}
+            lines.append(f"- {p.get('pair')}：r={inf.get('statistic')}，p={inf.get('p_value')}，"
+                         f"95% CI [{ci.get('ci_low')}, {ci.get('ci_high')}]")
+    lines.append("")
+    lines.append("## 不确定性与异常")
+    lines.append(f"- uncertainty: {json.dumps(result.get('uncertainty'), ensure_ascii=False)}")
+    lines.append(f"- anomalies: {json.dumps(result.get('anomalies'), ensure_ascii=False)}")
+    lines.append("")
+    lines.append("## 产物")
+    lines.append("- `result.json`（结构化结果）、`cleaned_data.csv`（清洗后数据）、图表见 `figures` 字段。")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -280,6 +333,7 @@ def main(argv=None):
 
     (out_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     df_dedup.to_csv(out_dir / "cleaned_data.csv", index=False)
+    (out_dir / "report.md").write_text(build_report(result), encoding="utf-8")
     print(json.dumps({"status": "ok", "result": str(out_dir / "result.json"),
                       "n_rows_raw": n_raw, "n_rows_final": int(len(df_dedup))}, ensure_ascii=False))
 

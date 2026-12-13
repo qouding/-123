@@ -19,3 +19,9 @@
 → 作品目录：[`scientific-data-analysis-skill/`](scientific-data-analysis-skill/)
 
 入口文件：[`scientific-data-analysis-skill/SKILL.md`](scientific-data-analysis-skill/SKILL.md)
+
+## 科研数据可视化（challenge-9562cc8d）
+
+→ 作品目录：[`scientific-data-visualization-skill/`](scientific-data-visualization-skill/)
+
+入口文件：[`scientific-data-visualization-skill/SKILL.md`](scientific-data-visualization-skill/SKILL.md)

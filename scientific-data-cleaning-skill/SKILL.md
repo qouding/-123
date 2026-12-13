@@ -65,6 +65,12 @@ description: >-
 - `missing_tokens` / `encoding_fixes`：仅在字典声明了额外哨兵/乱码写法时覆盖默认值。
 - 字典里"单位不明、主键未声明、QC 上限缺失"的字段：**不要猜**，留空并在结果里注明。
 
+### 4.1 结果产出模块（按工单要求启用，默认关闭）
+
+- `"statistics": true`：生成 `statistics.json`——**仅描述性统计**（计数/均值/中位数/标准差/极值，逐数值列），**不做推断统计、不推断总体**。
+- `"chart": {"column": "ALT", "kind": "histogram|bar", "bins": 10}`：生成一个简单图（非出版级）。分布用 `histogram`，分类用 `bar`。
+- `"sql": "SELECT ..."`：材料里有 `.db/.sqlite` 且工单要求查询时，执行**只读最小查询**，写 `query_result.csv` + `query.sql`；无查询要求则不执行。
+
 ## 5. 五类处理判定要点（写 rules.json 时的判断依据）
 
 | 类 | 判定 | 动作 |

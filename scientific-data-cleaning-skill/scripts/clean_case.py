@@ -48,6 +48,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import traceback
@@ -59,8 +60,17 @@ if HERE not in sys.path:
 
 import sci_clean as sc  # noqa: E402
 
+try:
+    import numpy as np  # noqa: F401
+except Exception:  # pragma: no cover
+    np = None
+
+import sqlite3  # noqa: E402
+
 # 数据表候选扩展名
 _TABLE_EXTS = {".csv", ".tsv", ".txt", ".xlsx", ".xls"}
+# 数据库文件扩展名
+_DB_EXTS = {".db", ".sqlite", ".sqlite3"}
 
 
 def now_iso() -> str:
@@ -353,6 +363,10 @@ class CaseRunner:
         with open(os.path.join(out, "quality_report.md"), "w", encoding="utf-8") as f:
             f.write(qr)
         shutil.copy2(os.path.join(self.work_dir, "raw_manifest.json"), os.path.join(out, "raw_manifest.json"))
+        # 结果产出模块：描述性统计（总是生成）、图表/数据库查询（按 rules 显式要求）
+        stat_path = self.descriptive_stats(out)
+        chart_path = self.make_chart(out)
+        query_path = self.query_database(out)
         log(f"emit done: cleaned={cleaned}, changes={len(self.change_records)}, report_ok={ok}", self.run_log)
         self.artifact_paths = {
             "cleaned_table": "cleaned_data.csv",
@@ -362,6 +376,123 @@ class CaseRunner:
             "raw_manifest": "raw_manifest.json",
             "run_log": "run.log",
         }
+        if stat_path:
+            self.artifact_paths["statistics"] = os.path.basename(stat_path)
+        if chart_path:
+            self.artifact_paths["chart"] = chart_path
+        if query_path:
+            self.artifact_paths["query_result"] = query_path
+
+    def descriptive_stats(self, out):
+        """对数据列生成描述性统计（只描述样本，不做推断统计/总体推断）。
+
+        数值列才统计；缺失/低于检出限/未检测不计入数值。写 statistics.json。
+        """
+        stats = {"case_id": self.case_id, "note": "descriptive only; no inferential statistics",
+                 "generated_at": now_iso(), "columns": {}}
+        for col in self.data_columns:
+            vals = []
+            for v in self.df[col]:
+                n = sc.normalize_number(v)
+                if n and n["value"] is not None and not n["sign"]:
+                    vals.append(float(n["value"]))
+            total = int(len(self.df))
+            if not vals or np is None:
+                stats["columns"][col] = {"numeric": False, "n_non_missing": total - int(self.df[col].isna().sum())}
+                continue
+            stats["columns"][col] = {
+                "numeric": True,
+                "n": len(vals),
+                "n_missing": total - len(vals),
+                "mean": float(np.mean(vals)),
+                "median": float(np.median(vals)),
+                "std": float(np.std(vals, ddof=1)) if len(vals) > 1 else None,
+                "min": float(np.min(vals)),
+                "max": float(np.max(vals)),
+            }
+        p = os.path.join(out, "statistics.json")
+        write_json(p, stats)
+        return p
+
+    def make_chart(self, out):
+        """按 rules.chart 生成一个简单图（histogram/bar），非出版级。返回 PNG 路径或 None。"""
+        chart = self.rules.get("chart")
+        if not chart:
+            return None
+        col = chart.get("column")
+        if not col or col not in self.df.columns:
+            self.uncertainty.append(f"chart.column 无效: {col}")
+            return None
+        kind = chart.get("kind", "histogram")
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+        except Exception:
+            self.uncertainty.append("matplotlib 不可用，未生成图表。")
+            return None
+        figdir = os.path.join(out, "figures")
+        os.makedirs(figdir, exist_ok=True)
+        safe = re.sub(r"[^\w\-]", "_", str(col))
+        path = os.path.join(figdir, f"{safe}_{kind}.png")
+        try:
+            plt.figure()
+            if kind == "bar":
+                self.df[col].astype(str).value_counts().plot(kind="bar")
+            else:
+                vals = []
+                for v in self.df[col]:
+                    n = sc.normalize_number(v)
+                    if n and n["value"] is not None and not n["sign"]:
+                        vals.append(float(n["value"]))
+                plt.hist(vals, bins=int(chart.get("bins", 10)) if vals else 10)
+            plt.title(f"{col} ({kind})")
+            plt.xlabel(col)
+            plt.tight_layout()
+            plt.savefig(path, dpi=110)
+            plt.close()
+        except Exception as e:
+            self.uncertainty.append(f"图表生成失败: {e}")
+            return None
+        return os.path.relpath(path, out)
+
+    def query_database(self, out):
+        """按 rules.sql 对材料里的 SQLite 库执行最小查询，写 CSV 并记录 SQL。
+
+        仅当工单要求查询（rules.sql 提供）时才执行；只读查询。
+        """
+        sql = self.rules.get("sql")
+        db_files = [p for p in self.materials if os.path.splitext(p)[1].lower() in _DB_EXTS]
+        if not sql:
+            if db_files:
+                self.uncertainty.append(f"发现数据库文件 {[os.path.basename(p) for p in db_files]} 但工单未要求查询，未执行。")
+            return None
+        if not db_files:
+            self.uncertainty.append("rules.sql 提供了查询，但未找到 .db/.sqlite 文件。")
+            return None
+        db = db_files[0]
+        try:
+            con = sqlite3.connect(db)
+            dfq = None
+            try:
+                import pandas as pd
+                dfq = pd.read_sql_query(sql, con)
+            except Exception as e:
+                con.close()
+                self.uncertainty.append(f"SQL 执行失败: {e}")
+                return None
+            con.close()
+        except Exception as e:
+            self.uncertainty.append(f"数据库打开失败: {e}")
+            return None
+        p = os.path.join(out, "query_result.csv")
+        dfq.to_csv(p, index=False, encoding="utf-8-sig")
+        qlog = os.path.join(out, "query.sql")
+        with open(qlog, "w", encoding="utf-8") as f:
+            f.write(f"-- db: {db}\n" + sql + "\n")
+        self.change_records.append(sc.change_record(
+            "_query", "_query", "R-sql", "query", sql, f"{len(dfq)} rows", evidence=db, reason="工单要求的最小查询"))
+        return os.path.basename(p)
 
     def _quality_report(self, report, ok, mismatches):
         L = []
