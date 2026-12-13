@@ -8,7 +8,9 @@
 - `references/contracts.md`：输入发现、中间生产计划、默认 `result.json` 和审计边界。
 - `references/style-and-assets.md`：可复用素材映射、共享样式 token 和目视复核清单。
 - `references/prompt-patterns.md`：已有图、新增、局部替换和失败修正的生图提示模式。
+- `references/svg-manifest.md`：确定性科学层 manifest、素材实例化及 plan fragment 规范。
 - `scripts/inventory_inputs.py`：盘点输入路径、哈希、常见图像尺寸、重复文件及原始输出合同。
+- `scripts/compose_svg.py`：按核实清单生成可编辑 SVG 科学层和对应审计片段，内联指定素材。
 - `scripts/audit_run.py`：交叉核对结果合同与实际文件，检查可见 SVG 科学结构、素材实例、实际样式及 PNG 来源哈希。
 - `scripts/render_svg.py`：依次尝试 CairoSVG、rsvg-convert、Inkscape，生成尺寸一致且绑定最终 SVG SHA-256 的 PNG。
 - `SUBMISSION.md`：任务选择、设计说明、已执行验证和限制。
@@ -47,6 +49,7 @@ python scripts/audit_run.py \
 
 ```bash
 python scripts/inventory_inputs.py --input /input --output /app/work/input_inventory.json
+python scripts/compose_svg.py --manifest FIGURE.manifest.json --output FIGURE.svg --plan-fragment FIGURE.plan.json
 python scripts/render_svg.py --check
 python scripts/render_svg.py --svg FIGURE.svg --png FIGURE.png --width 1200 --height 900
 ```
