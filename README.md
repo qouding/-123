@@ -37,3 +37,11 @@
 → 作品目录：[`scientific-artwork-export-preflight/`](scientific-artwork-export-preflight/)
 
 入口文件：[`scientific-artwork-export-preflight/SKILL.md`](scientific-artwork-export-preflight/SKILL.md)
+
+## 学术 PPT 生成与编辑（ppt-6ad93034）
+
+→ 作品目录：[`academic-ppt-skill/`](academic-ppt-skill/)
+
+入口文件：[`academic-ppt-skill/SKILL.md`](academic-ppt-skill/SKILL.md)
+
+内容：证据约束的页级规划、模板安全建稿与局部编辑、PPT 可见数值核验、PDF/PNG 渲染质检、逐页版本 diff 与交付合同审计。
