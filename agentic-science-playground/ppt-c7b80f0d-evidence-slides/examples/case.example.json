@@ -1,0 +1,14 @@
+{
+  "case_id": "synthetic-interface-example",
+  "task": "Synthetic interface example only; generate two slides and preserve the custom contract field.",
+  "output_contract": {
+    "case_id": "",
+    "status": "",
+    "presentation": "",
+    "evidence_map": "",
+    "sources": [],
+    "uncertainty": [],
+    "change_records": [],
+    "custom_required_field": "preserve-this-example-value"
+  }
+}

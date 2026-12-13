@@ -1,0 +1,105 @@
+# Evidence-grounded Paper to Academic Slides
+
+An agent-callable Skill for converting actual research papers into editable, template-faithful academic presentations with claim-led slides, page-level evidence mapping, distinct speaker notes, and real rendered QA.
+
+## What it solves
+
+Scientific slide generation often fails after a readable deck has been produced: section summaries replace the research argument, figure references drift, numerical qualifiers disappear, a template is flattened, notes repeat the slide, or a successful export conceals broken layouts. This Skill makes those failures inspectable through a structured specification and a chain of executable checks.
+
+## Included resources
+
+- `SKILL.md`: trigger conditions and end-to-end agent procedure.
+- `scripts/inspect_inputs.py`: hashes and inventories actual case files, output contract, template layouts, PDFs, tools, and fonts.
+- `scripts/extract_pdf.py`: 1-based page text, source-page renders, metadata, and candidate evidence lines.
+- `scripts/extract_assets.py`: resolution-controlled PDF crops with source/page/clip provenance.
+- `scripts/build_deck.py`: validates `deck_spec.json` and builds editable PPTX in template-new or starting-deck-adapt mode.
+- `scripts/evidence_audit.py`: checks exact quotes, visible numeric/unit tokens, and explicit derivations against cited PDF pages.
+- `scripts/render_check.py`: actual LibreOffice PDF export, per-slide PNGs/contact sheet, structural checks, and a separate visual-inspection record.
+- `scripts/finalize_result.py`: preserves plain-object or JSON-Schema output contracts, fills artifact provenance, and downgrades unaudited completion claims.
+- `scripts/self_test.py`: synthetic software regression test; no scientific-quality claim.
+- `references/`: evidence/narrative method, spec schema, runtime contract, quality gates, failures, and fair comparison protocol.
+- `examples/`: explicitly synthetic minimum input/spec/result shape.
+
+## Installation
+
+Python 3.10+ is recommended. Runtime PDF/Office tools are normally provided by the challenge environment.
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+Required Python packages are `python-pptx`, PyMuPDF, Pillow, and lxml. Real PDF/PNG previews require LibreOffice (`libreoffice` or `soffice`); PyMuPDF or Poppler is used for page rendering. Font discovery uses Fontconfig when available. Missing tools produce an honest partial result rather than a fabricated preview.
+
+## Quick start
+
+Set `SKILL_DIR` to this directory, then inspect the actual input:
+
+```bash
+python3 "$SKILL_DIR/scripts/inspect_inputs.py" \
+  --input /input --work /app/work --output /app/output
+python3 "$SKILL_DIR/scripts/extract_pdf.py" \
+  --pdf /input/paper.pdf --out /app/work/sources/paper
+```
+
+Read the actual source and create `/app/work/deck_spec.json` according to `references/deck-spec.md`. Then build and render:
+
+```bash
+python3 "$SKILL_DIR/scripts/build_deck.py" \
+  --spec /app/work/deck_spec.json \
+  --template /input/template.pptx --mode new \
+  --output /app/output/presentation.pptx
+python3 "$SKILL_DIR/scripts/render_check.py" \
+  --pptx /app/output/presentation.pptx \
+  --spec /app/work/deck_spec.json \
+  --out /app/output/rendered \
+  --report /app/output/render_report.json
+python3 "$SKILL_DIR/scripts/evidence_audit.py" \
+  --evidence /app/output/evidence_map.json \
+  --index paper=/app/work/sources/paper/source_index.json \
+  --deck /app/output/presentation.pptx \
+  --out /app/output/evidence_audit.json
+```
+
+For an existing deck:
+
+```bash
+python3 "$SKILL_DIR/scripts/build_deck.py" \
+  --spec /app/work/adapt_spec.json \
+  --starting-deck /input/starting.pptx --mode adapt \
+  --output /app/output/presentation.pptx
+```
+
+`target_slide` updates an existing 1-based slide; omitting it appends. Existing slides are never cleared wholesale in adapt mode. Inspect `clear_content` carefully around non-generated pictures, which are preserved because they may be required logos or source visuals.
+
+After viewing every PNG and auditing every scientific claim, update the visual/scientific audit records, copy the final spec, and run:
+
+```bash
+python3 "$SKILL_DIR/scripts/finalize_result.py" \
+  --case /input/case.json --output-dir /app/output --status complete
+```
+
+The finalizer forces `partial` if required artifacts, real renders, visual inspection, or the scientific audit are missing.
+
+## Outputs
+
+The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `run_record.json`, and `result.json`. Actual case contract fields take precedence and are preserved.
+
+## Regression test
+
+```bash
+python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
+```
+
+The test generates synthetic files, checks PPTX reopening, native tables, notes, evidence IDs, real PDF/PNG export, output-contract preservation, and partial-status enforcement. It does not view images or assess scientific correctness.
+
+## Scope and limitations
+
+- The model must read and interpret the paper; scripts do not infer scientific validity from evidence-field presence.
+- Source figures and image-only equations can remain raster with provenance; body text, tables, and callouts remain editable.
+- The builder supports common text, bullet, image, table, and callout layouts. Highly specialized animations, chart types, or template interactions may require targeted `python-pptx` operations recorded in `run_record.json`.
+- Overflow/collision metrics are review aids. Actual rendered-image inspection is mandatory.
+- No official hidden cases, whiteboards, benchmark scores, or prepared formal answers are included.
+
+## Maintenance
+
+Keep `deck-spec.md`, examples, and builder behavior synchronized. After changes, run the synthetic regression and an authorized real template/source pair when available. Record modifications and unresolved limitations rather than silently weakening a gate. See `CHANGELOG.md` and `VALIDATION.md`.

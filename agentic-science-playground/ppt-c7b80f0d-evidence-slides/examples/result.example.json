@@ -1,0 +1,25 @@
+{
+  "case_id": "synthetic-interface-example",
+  "status": "partial",
+  "presentation": "presentation.pptx",
+  "evidence_map": "evidence_map.json",
+  "sources": [
+    {
+      "source_id": "synthetic-paper",
+      "path": "/input/SYNTHETIC_NOT_A_REAL_PAPER.pdf",
+      "title": "Synthetic source placeholder; no scientific claim is made"
+    }
+  ],
+  "uncertainty": [
+    "Synthetic interface example; no scientific validation was performed.",
+    "This static example does not assert that rendering or visual inspection passed."
+  ],
+  "change_records": [],
+  "custom_required_field": "preserve-this-example-value",
+  "main_result": "presentation.pptx",
+  "artifacts": {
+    "presentation": "Populated by finalize_result.py in an actual run",
+    "pdf": "Populated only after real export",
+    "rendered_previews": "Populated only from real PNG files"
+  }
+}

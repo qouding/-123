@@ -1,0 +1,83 @@
+# Validation record
+
+## Scope
+
+Tests below are local synthetic software tests performed during development. They are not official cases, scientific benchmarks, baseline comparisons, or claims of a platform score. No formal test paper or whiteboard was available in the downloaded package.
+
+## Environment actually used
+
+- Python 3.12
+- `python-pptx` 1.0.2
+- PyMuPDF 1.28.2
+- LibreOffice 24.2.7.2 (build 420)
+- Poppler text/render tools and Fontconfig available in the development environment
+
+Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
+
+## Synthetic end-to-end regression
+
+Command:
+
+```bash
+python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
+```
+
+Observed checks, all passed:
+
+1. generated PPTX reopens with two slides;
+2. table remains a native PowerPoint table;
+3. speaker notes survive save/reopen;
+4. two synthetic evidence IDs resolve;
+5. LibreOffice produces a real PDF;
+6. two real per-slide PNGs are produced;
+7. requesting `complete` without visual/scientific audits is downgraded to `partial`;
+8. an unknown custom output-contract field is preserved;
+9. the contract's presentation field is populated with the actual relative path.
+
+The script explicitly reports that it neither assesses scientific quality nor performs visual inspection.
+
+## Additional branch tests
+
+A separate synthetic two-page PDF and PPTX fixture were used to exercise:
+
+- actual input inventory and source hashes;
+- PDF page text and page-image extraction;
+- figure cropping with PDF-point clip provenance;
+- new deck generation from a 13.333 × 7.5 inch template;
+- one-slide targeted adaptation of a starting deck without wholesale slide deletion;
+- template title font size/color inheritance when no explicit override is supplied;
+- notes generation and PPTX reopening;
+- plain-object and nested JSON-Schema output contracts;
+- required-field population and honest partial status.
+
+Assertions for template dimensions, slide counts, adapted title/body/notes, nested `verification.technical_status`, evidence path, and partial status passed.
+
+## Visual inspection and repairs
+
+The synthetic decks were exported and their contact sheets/full-size PNGs were opened. The first render exposed overlap between a template body placeholder and a native table. Automatic placeholder use was therefore restricted to a single text block; multi-block slides now use separate columns. Content-collision checks were extended to include text versus table/picture/chart/media objects.
+
+A subsequent full-size render exposed excessive table row heights and insufficient bullet spacing. Compact row sizing and DrawingML bullet margins were added, followed by another export and image inspection. The final synthetic two-slide render had no reported technical warnings; this observation is limited to that fixture.
+
+## Quote, number/unit, and derivation audit
+
+Using the actual two-page synthetic PDF index:
+
+- an exact extracted quote was found on its cited page;
+- a deliberately inserted `2.0 arbitrary-unit` on a slide citing page 1 was rejected as an unsupported visible number and number/unit combination, with errors assigned to slide 1;
+- a separate synthetic slide citing the two page-2 values `1.0` and `2.0` recorded `(after - before) / before`, its named inputs, result, units, and rounding; the auditor recomputed the expression and accepted the displayed `100%`;
+- the ordinary one-slide source mapping without inserted unsupported values passed with zero errors and zero warnings.
+
+These checks demonstrate traceability and failure interception on controlled fixtures, not scientific validity.
+
+## Negative-path behavior
+
+The finalizer was asked for `complete` while required audits were absent. It returned `partial` and identified the missing visual inspection, scientific audit, and—in the first minimal fixture—missing run record. A later fixture with the run record present reported only the two absent audits. This demonstrates that file existence alone cannot produce a complete status.
+
+## Not established here
+
+- scientific correctness on the three hidden official cases;
+- stable relative quality/time gain over the official baseline;
+- rendering with every institution-specific template or font;
+- human presentation quality or a numeric score.
+
+Those questions require the organizer's paired runs or an equivalent authorized evaluation under `references/evaluation-protocol.md`.

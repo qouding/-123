@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-interface-example",
+  "title": "Synthetic evidence-mapping interface example",
+  "throughline": "A synthetic gap motivates a synthetic comparison; the illustrative values demonstrate schema mapping only.",
+  "source_documents": [
+    {
+      "source_id": "synthetic-paper",
+      "path": "/input/SYNTHETIC_NOT_A_REAL_PAPER.pdf",
+      "title": "Synthetic source placeholder; no scientific claim is made"
+    }
+  ],
+  "constraints": {
+    "audience": "Software interface testers",
+    "duration_minutes": 2,
+    "max_slides": 2,
+    "exact_slides": 2,
+    "language": "en",
+    "mode": "new"
+  },
+  "theme": {
+    "font_family": "Liberation Sans",
+    "title_font_size": 28,
+    "body_font_size": 20,
+    "table_font_size": 16,
+    "source_font_size": 10,
+    "title_color": "17365D",
+    "body_color": "202124",
+    "accent_color": "2E75B6",
+    "source_color": "5F6368"
+  },
+  "slides": [
+    {
+      "id": "S01",
+      "title": "Evidence mapping from source to slide",
+      "claim": "This synthetic title slide demonstrates title, provenance, and notes fields.",
+      "layout": "Title Slide",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "Synthetic interface example — not an official case or a scientific result"
+        }
+      ],
+      "evidence": [
+        {
+          "evidence_id": "EX-E01",
+          "source_id": "synthetic-paper",
+          "kind": "title",
+          "page": 1,
+          "label": "Synthetic title block",
+          "supports": "The interface example has a traceable synthetic title field.",
+          "verification": "synthetic_example_only"
+        }
+      ],
+      "notes": "Explain that this example tests file generation and mapping. It contains no real research evidence.",
+      "transition": "The next slide shows how an editable table is linked to a source locator."
+    },
+    {
+      "id": "S02",
+      "title": "Editable values retain an explicit source locator",
+      "claim": "The synthetic schema associates each illustrative value with a table, page, and column label.",
+      "layout": "Title and Content",
+      "blocks": [
+        {
+          "type": "bullets",
+          "items": [
+            "Native PowerPoint table remains editable",
+            "Evidence ID resolves to page and table coordinates",
+            "Speaker notes add interpretation rather than duplicate text"
+          ]
+        },
+        {
+          "type": "table",
+          "columns": ["Synthetic method", "Synthetic score (unit)", "Condition"],
+          "rows": [
+            ["Baseline A", "1.0 arbitrary-unit", "Example only"],
+            ["Method B", "2.0 arbitrary-unit", "Example only"]
+          ],
+          "col_widths": [1.4, 1.7, 1.2],
+          "font_size": 14
+        }
+      ],
+      "evidence": [
+        {
+          "evidence_id": "EX-E02",
+          "source_id": "synthetic-paper",
+          "kind": "table",
+          "page": 2,
+          "label": "Synthetic Table 1, rows 1–2, Synthetic score column",
+          "section": "Synthetic example section",
+          "quote": "These values are fabricated solely to test the software interface.",
+          "supports": "Every illustrative table value has an explicit synthetic source locator.",
+          "caveat": "No scientific validity or performance comparison is implied.",
+          "verification": "synthetic_example_only"
+        }
+      ],
+      "notes": "Point to the editable table and the visible source footer. The values are arbitrary units and must never be reused as research data.",
+      "transition": "Close by inspecting the generated evidence map and real slide renders."
+    }
+  ]
+}
