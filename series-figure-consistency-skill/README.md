@@ -9,8 +9,8 @@
 - `references/style-and-assets.md`：可复用素材映射、共享样式 token 和目视复核清单。
 - `references/prompt-patterns.md`：已有图、新增、局部替换和失败修正的生图提示模式。
 - `scripts/inventory_inputs.py`：盘点输入路径、哈希、常见图像尺寸、重复文件及原始输出合同。
-- `scripts/audit_run.py`：检查交付合同、SVG 科学结构与素材实例、PNG 和配置。
-- `scripts/render_svg.py`：调用已有 CairoSVG、rsvg-convert 或 Inkscape，同步生成尺寸一致的 PNG。
+- `scripts/audit_run.py`：交叉核对结果合同与实际文件，检查可见 SVG 科学结构、素材实例、实际样式及 PNG 来源哈希。
+- `scripts/render_svg.py`：依次尝试 CairoSVG、rsvg-convert、Inkscape，生成尺寸一致且绑定最终 SVG SHA-256 的 PNG。
 - `SUBMISSION.md`：任务选择、设计说明、已执行验证和限制。
 
 ## 调用方式
@@ -51,7 +51,7 @@ python scripts/render_svg.py --check
 python scripts/render_svg.py --svg FIGURE.svg --png FIGURE.png --width 1200 --height 900
 ```
 
-盘点器不解释科学含义；渲染器拒绝超过 1% 的宽高比改变，防止预览拉伸原布局。
+盘点器不解释科学含义。渲染器拒绝超过 1% 的宽高比改变，逐个尝试可用后端，并把最终 SVG 的 SHA-256 写入 PNG `Source-SVG-SHA256`；后续 SVG 修改必须重新渲染，审计才能确认预览未过期。
 
 ## 输入
 
@@ -72,7 +72,7 @@ python scripts/render_svg.py --svg FIGURE.svg --png FIGURE.png --width 1200 --he
 - 每幅处理后图稿的可编辑 SVG 和 PNG 预览（若合同要求）；
 - `asset_map.json`：资产身份、来源哈希、对象及图稿对应关系、指定次数；
 - `style_config.json`：共享色板、字体、描边、图标规则和必要的单图覆盖；
-- `result.json`：原样 `case_id`、合同要求的全部字段及真实运行状态。
+- `result.json`：原样 `case_id`、合同要求的全部字段及真实运行状态；支持字段类型、状态枚举、数组项结构以及图稿 ID/路径与实际文件的交叉审计。
 
 ## 新增或替换图稿的复用
 

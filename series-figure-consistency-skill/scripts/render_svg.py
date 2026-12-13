@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Render an SVG to a dimension-checked PNG using an available local backend.
+"""Render final SVG to a PNG bound to the SVG's SHA-256.
 
-No network access or automatic package installation. The SVG is never modified.
+Tries available local backends in order, never installs dependencies, and never
+modifies the SVG. The PNG tEXt key Source-SVG-SHA256 prevents stale previews.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -17,9 +19,11 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+SVG_HASH_KEY = b"Source-SVG-SHA256"
 
 
 def available_backends() -> list[str]:
@@ -62,9 +66,40 @@ def png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", data[16:24])
 
 
+def png_chunk(kind: bytes, payload: bytes) -> bytes:
+    checksum = zlib.crc32(kind + payload) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", checksum)
+
+
+def bind_svg_hash(png: Path, digest: str) -> None:
+    data = png.read_bytes()
+    if not data.endswith(b"IEND\xaeB`\x82"):
+        raise ValueError("cannot bind hash to truncated PNG")
+    text_chunk = png_chunk(b"tEXt", SVG_HASH_KEY + b"\0" + digest.encode("ascii"))
+    png.write_bytes(data[:-12] + text_chunk + data[-12:])
+    if png_size(png) is None:
+        raise ValueError("failed to write hash-bound PNG")
+
+
+def render_with_backend(backend: str, svg: Path, png: Path, width: int, height: int) -> None:
+    if backend == "cairosvg":
+        import cairosvg
+        cairosvg.svg2png(url=str(svg.resolve()), write_to=str(png), output_width=width, output_height=height)
+    elif backend == "rsvg-convert":
+        subprocess.run(
+            [shutil.which("rsvg-convert") or "rsvg-convert", "-w", str(width), "-h", str(height), "-o", str(png), str(svg.resolve())],
+            check=True, capture_output=True, text=True,
+        )
+    else:
+        subprocess.run(
+            [shutil.which("inkscape") or "inkscape", str(svg.resolve()), "--export-type=png", f"--export-filename={png}", f"--export-width={width}", f"--export-height={height}"],
+            check=True, capture_output=True, text=True,
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--svg", type=Path, help="input SVG")
+    parser.add_argument("--svg", type=Path, help="input final SVG")
     parser.add_argument("--png", type=Path, help="output PNG")
     parser.add_argument("--width", type=int, help="required output width")
     parser.add_argument("--height", type=int, help="required output height")
@@ -81,8 +116,7 @@ def main() -> int:
     if args.backend != "auto" and args.backend not in detected:
         parser.error(f"requested backend is unavailable: {args.backend}")
     if not detected:
-        parser.error("no SVG renderer found; install nothing automatically, use an environment-provided renderer")
-    backend = detected[0] if args.backend == "auto" else args.backend
+        parser.error("no SVG renderer found; use an environment-provided renderer without auto-installation")
     if not args.svg.is_file():
         parser.error(f"SVG does not exist: {args.svg}")
 
@@ -105,35 +139,35 @@ def main() -> int:
         parser.error("requested dimensions change SVG aspect ratio by more than 1%")
 
     args.png.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary_name = tempfile.mkstemp(prefix=args.png.stem + ".", suffix=".png", dir=args.png.parent)
-    os.close(handle)
-    temporary = Path(temporary_name)
-    try:
-        if backend == "cairosvg":
-            import cairosvg
-            cairosvg.svg2png(url=str(args.svg.resolve()), write_to=str(temporary), output_width=width, output_height=height)
-        elif backend == "rsvg-convert":
-            subprocess.run(
-                [shutil.which("rsvg-convert") or "rsvg-convert", "-w", str(width), "-h", str(height), "-o", str(temporary), str(args.svg.resolve())],
-                check=True, capture_output=True, text=True,
-            )
-        else:
-            subprocess.run(
-                [shutil.which("inkscape") or "inkscape", str(args.svg.resolve()), "--export-type=png", f"--export-filename={temporary}", f"--export-width={width}", f"--export-height={height}"],
-                check=True, capture_output=True, text=True,
-            )
-        actual = png_size(temporary)
-        if actual != (width, height):
-            raise ValueError(f"PNG dimensions {actual}, expected {(width, height)}")
-        os.replace(temporary, args.png)
-    except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
-        temporary.unlink(missing_ok=True)
-        if isinstance(exc, subprocess.CalledProcessError):
-            detail = (exc.stderr or exc.stdout or "")[-2000:]
-            raise RuntimeError(f"renderer failed: {detail}") from exc
-        raise
-    print(json.dumps({"svg": str(args.svg), "png": str(args.png), "backend": backend, "width": width, "height": height}, ensure_ascii=False))
-    return 0
+    digest = hashlib.sha256(args.svg.read_bytes()).hexdigest()
+    candidates = detected if args.backend == "auto" else [args.backend]
+    failures: list[str] = []
+    for backend in candidates:
+        handle, temporary_name = tempfile.mkstemp(prefix=args.png.stem + ".", suffix=".png", dir=args.png.parent)
+        os.close(handle)
+        temporary = Path(temporary_name)
+        temporary.unlink()
+        try:
+            render_with_backend(backend, args.svg, temporary, width, height)
+            actual = png_size(temporary)
+            if actual != (width, height):
+                raise ValueError(f"PNG dimensions {actual}, expected {(width, height)}")
+            bind_svg_hash(temporary, digest)
+            os.replace(temporary, args.png)
+            print(json.dumps({
+                "svg": str(args.svg), "png": str(args.png), "backend": backend,
+                "width": width, "height": height, "svg_sha256": digest,
+                "failed_backends": failures,
+            }, ensure_ascii=False))
+            return 0
+        except (OSError, ValueError, ImportError, subprocess.CalledProcessError) as exc:
+            temporary.unlink(missing_ok=True)
+            if isinstance(exc, subprocess.CalledProcessError):
+                detail = (exc.stderr or exc.stdout or "")[-1000:]
+                failures.append(f"{backend}: {detail}")
+            else:
+                failures.append(f"{backend}: {exc}")
+    raise RuntimeError("all SVG render backends failed: " + " | ".join(failures))
 
 
 if __name__ == "__main__":

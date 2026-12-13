@@ -15,6 +15,7 @@ import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,38 @@ def png_dimensions(path: Path, errors: list[str]) -> tuple[int, int] | None:
     return width, height
 
 
+def png_source_svg_hash(path: Path, errors: list[str]) -> str | None:
+    """Read the preview provenance key and validate every PNG chunk CRC."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        errors.append(f"PNG {path.name}: cannot read provenance: {exc}")
+        return None
+    key = b"Source-SVG-SHA256\0"
+    found = None
+    offset = 8
+    while offset + 12 <= len(data):
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        crc_offset = offset + 8 + length
+        if crc_offset + 4 > len(data):
+            errors.append(f"PNG {path.name}: truncated {kind!r} chunk")
+            return found
+        actual_crc = struct.unpack(">I", data[crc_offset:crc_offset + 4])[0]
+        expected_crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
+        if actual_crc != expected_crc:
+            errors.append(f"PNG {path.name}: CRC mismatch in {kind.decode('ascii', errors='replace')} chunk")
+        if kind == b"tEXt" and payload.startswith(key):
+            candidate = payload[len(key):].decode("ascii", errors="replace")
+            if HEX_256.fullmatch(candidate):
+                found = candidate
+        offset = crc_offset + 4
+        if kind == b"IEND":
+            break
+    return found
+
+
 def numeric_length(value: str | None) -> float | None:
     if not value:
         return None
@@ -108,25 +141,66 @@ def svg_details(path: Path, errors: list[str]) -> dict[str, Any] | None:
     visible_count = 0
     text_parts: list[str] = []
     external_images: list[str] = []
-    visible_tags = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text"}
-    for element in root.iter():
+    colors: set[str] = set()
+    font_families: set[str] = set()
+    font_sizes: set[float] = set()
+    stroke_widths: set[float] = set()
+    visible_tags = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "use"}
+
+    def visit(element: ET.Element, parent_visible: bool) -> None:
+        nonlocal visible_count
         kind = local_name(element.tag)
-        if "data-node-id" in element.attrib:
-            nodes.append(element.attrib["data-node-id"])
-        if "data-edge-id" in element.attrib:
-            edge_id = element.attrib["data-edge-id"]
-            edges.append(edge_id)
-            edge_endpoints[edge_id] = (element.attrib.get("data-from"), element.attrib.get("data-to"))
-        if "data-asset-id" in element.attrib:
-            asset_ids.append(element.attrib["data-asset-id"])
-        if kind in visible_tags:
-            visible_count += 1
-        if kind == "text":
-            text_parts.append("".join(element.itertext()))
-        if kind == "image":
-            href = element.attrib.get("href") or element.attrib.get("{http://www.w3.org/1999/xlink}href")
-            if href and not href.startswith("data:"):
-                external_images.append(href)
+        declarations: dict[str, str] = {}
+        for item in element.attrib.get("style", "").split(";"):
+            if ":" in item:
+                key, value = item.split(":", 1)
+                declarations[key.strip()] = value.strip()
+        for key in ("display", "visibility", "opacity", "fill", "stroke", "font-family", "font-size", "stroke-width"):
+            if key in element.attrib:
+                declarations[key] = element.attrib[key].strip()
+        hidden = (
+            not parent_visible
+            or kind in {"defs", "symbol"}
+            or declarations.get("display") == "none"
+            or declarations.get("visibility") in {"hidden", "collapse"}
+            or declarations.get("opacity") == "0"
+        )
+        visible = not hidden
+        if visible:
+            if "data-node-id" in element.attrib:
+                nodes.append(element.attrib["data-node-id"])
+            if "data-edge-id" in element.attrib:
+                edge_id = element.attrib["data-edge-id"]
+                edges.append(edge_id)
+                edge_endpoints[edge_id] = (element.attrib.get("data-from"), element.attrib.get("data-to"))
+            if "data-asset-id" in element.attrib:
+                asset_ids.append(element.attrib["data-asset-id"])
+            if kind in visible_tags:
+                visible_count += 1
+            if kind == "text":
+                text_parts.append("".join(element.itertext()))
+            if kind == "image":
+                href = element.attrib.get("href") or element.attrib.get("{http://www.w3.org/1999/xlink}href")
+                if href and not href.startswith("data:"):
+                    external_images.append(href)
+            for key in ("fill", "stroke"):
+                value = declarations.get(key)
+                if value and value != "none":
+                    colors.add(value.upper() if value.startswith("#") else value)
+            if declarations.get("font-family"):
+                font_families.add(norm_text(declarations["font-family"]))
+            if declarations.get("font-size"):
+                value = numeric_length(declarations["font-size"])
+                if value is not None:
+                    font_sizes.add(value)
+            if declarations.get("stroke-width"):
+                value = numeric_length(declarations["stroke-width"])
+                if value is not None:
+                    stroke_widths.add(value)
+        for child in list(element):
+            visit(child, visible)
+
+    visit(root, True)
 
     width = numeric_length(root.attrib.get("width"))
     height = numeric_length(root.attrib.get("height"))
@@ -155,6 +229,10 @@ def svg_details(path: Path, errors: list[str]) -> dict[str, Any] | None:
         "text_elements": [norm_text(item) for item in text_parts],
         "visible_count": visible_count,
         "external_images": external_images,
+        "colors": colors,
+        "font_families": font_families,
+        "font_sizes": font_sizes,
+        "stroke_widths": stroke_widths,
     }
 
 
@@ -171,6 +249,108 @@ def dotted_field(document: Any, dotted: str) -> tuple[bool, Any]:
             return False, None
         current = current[part]
     return True, current
+
+
+def matches_json_type(value: Any, expected: str) -> bool:
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "null":
+        return value is None
+    return True
+
+
+def audit_value_spec(value: Any, spec: dict[str, Any], label: str, errors: list[str]) -> None:
+    expected_type = spec.get("type")
+    if isinstance(expected_type, str) and not matches_json_type(value, expected_type):
+        errors.append(f"{label}: expected type {expected_type}, got {type(value).__name__}")
+        return
+    if "enum" in spec:
+        choices = spec["enum"]
+        if not isinstance(choices, list):
+            errors.append(f"{label}: enum specification must be an array")
+        elif value not in choices:
+            errors.append(f"{label}: value {value!r} not in allowed enum {choices}")
+    if isinstance(value, list):
+        item_type = spec.get("item_type")
+        item_fields = spec.get("item_required_fields", [])
+        for index, item in enumerate(value):
+            item_label = f"{label}[{index}]"
+            if isinstance(item_type, str) and not matches_json_type(item, item_type):
+                errors.append(f"{item_label}: expected type {item_type}, got {type(item).__name__}")
+            if isinstance(item_fields, list) and isinstance(item, dict):
+                for field in item_fields:
+                    audit_field_spec(item, field, item_label, errors)
+
+
+def audit_field_spec(document: dict[str, Any], spec: Any, prefix: str, errors: list[str]) -> None:
+    if isinstance(spec, str):
+        spec = {"path": spec}
+    if not isinstance(spec, dict) or not isinstance(spec.get("path"), str):
+        errors.append(f"{prefix}: malformed required field specification {spec!r}")
+        return
+    path = spec["path"]
+    found, value = dotted_field(document, path)
+    label = f"{prefix}.{path}" if prefix else path
+    if not found:
+        errors.append(f"{label}: missing required field")
+        return
+    audit_value_spec(value, spec, label, errors)
+
+
+def audit_result_figures(
+    result: dict[str, Any], result_spec: dict[str, Any], figures: list[dict[str, Any]],
+    output: Path, errors: list[str],
+) -> None:
+    path = result_spec.get("figures_path")
+    if path is None:
+        return
+    found, entries = dotted_field(result, path) if isinstance(path, str) else (False, None)
+    if not found or not isinstance(entries, list):
+        errors.append(f"result.{path}: must be an array for figure cross-check")
+        return
+    id_field = result_spec.get("figure_id_field", "figure_id")
+    expected = {item.get("figure_id"): item for item in figures if isinstance(item, dict)}
+    actual_entries: dict[str, dict[str, Any]] = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get(id_field), str):
+            errors.append(f"result.{path}[{index}]: missing string {id_field}")
+            continue
+        figure_id = entry[id_field]
+        if figure_id in actual_entries:
+            errors.append(f"result.{path}: duplicate figure_id {figure_id}")
+        actual_entries[figure_id] = entry
+    missing = sorted(set(expected) - set(actual_entries))
+    extra = sorted(set(actual_entries) - set(expected))
+    if missing:
+        errors.append(f"result.{path}: missing figure IDs {missing}")
+    if extra:
+        errors.append(f"result.{path}: unexpected figure IDs {extra}")
+    for figure_id, entry in actual_entries.items():
+        figure = expected.get(figure_id)
+        if not figure:
+            continue
+        for kind in ("svg", "png"):
+            if not figure.get(kind):
+                continue
+            field = result_spec.get(f"figure_{kind}_field", kind)
+            actual_path = entry.get(field)
+            expected_path = figure[kind]
+            if actual_path != expected_path:
+                errors.append(
+                    f"result.{path}.{figure_id}.{field}: {actual_path!r}, expected {expected_path!r}"
+                )
+            resolved = output_path(output, actual_path, f"result {figure_id}.{field}", errors)
+            require_file(resolved, f"result {figure_id}.{field}", errors)
 
 
 def audit_asset_map(
@@ -226,7 +406,20 @@ def audit_asset_map(
         if not isinstance(objects, list):
             errors.append(f"asset map figures[{index}]: objects must be an array")
             continue
-        by_figure[mapping["figure_id"]] = [item for item in objects if isinstance(item, dict)]
+        figure_id = mapping["figure_id"]
+        if figure_id in by_figure:
+            errors.append(f"asset map figures[{index}]: duplicate figure_id {figure_id}")
+        valid_objects = []
+        for object_index, item in enumerate(objects):
+            if not isinstance(item, dict):
+                errors.append(f"asset map {figure_id}.objects[{object_index}]: must be an object")
+                continue
+            count = item.get("count")
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                errors.append(f"asset map {figure_id}.objects[{object_index}]: count must be a non-negative integer")
+                continue
+            valid_objects.append(item)
+        by_figure[figure_id] = valid_objects
 
     for figure in figures:
         figure_id = figure.get("figure_id")
@@ -310,8 +503,8 @@ def main() -> int:
                 errors.append("production plan: result.required_fields must be an array")
             else:
                 for field in fields:
-                    if not isinstance(field, str) or not dotted_field(result, field)[0]:
-                        errors.append(f"result: missing required field {field}")
+                    audit_field_spec(result, field, "result", errors)
+            audit_result_figures(result, result_spec, figures, output, errors)
 
     for key, default in (("asset_map", "asset_map.json"), ("style_config", "style_config.json")):
         relative = plan.get(key, default)
@@ -336,11 +529,14 @@ def main() -> int:
         expected_height = figure.get("height")
         expected_orientation = figure.get("orientation")
         svg_info = None
+        svg_hash = None
         png_size = None
+        embedded_svg_hash = None
 
         if figure.get("svg"):
             path = output_path(output, figure["svg"], f"{figure_id}.svg", errors)
             if path and path.is_file():
+                svg_hash = hashlib.sha256(path.read_bytes()).hexdigest()
                 svg_info = svg_details(path, errors)
                 if svg_info:
                     required_nodes = figure.get("required_node_ids", [])
@@ -402,8 +598,32 @@ def main() -> int:
                                 errors.append(
                                     f"{figure_id} SVG: asset {asset_id} instances {actual}, expected {expected}"
                                 )
+                    style_rules = figure.get("style_rules", {})
+                    if not isinstance(style_rules, dict):
+                        errors.append(f"{figure_id} SVG: style_rules must be an object")
+                        style_rules = {}
+                    if "allowed_colors" in style_rules:
+                        allowed = {str(item).upper() if str(item).startswith("#") else str(item) for item in style_rules["allowed_colors"]}
+                        unexpected = sorted(svg_info["colors"] - allowed)
+                        if unexpected:
+                            errors.append(f"{figure_id} SVG: colors outside shared style rules {unexpected}")
+                    if "allowed_font_families" in style_rules:
+                        allowed = set(style_rules["allowed_font_families"])
+                        unexpected = sorted(svg_info["font_families"] - allowed)
+                        if unexpected:
+                            errors.append(f"{figure_id} SVG: fonts outside shared style rules {unexpected}")
+                    if "allowed_font_sizes_px" in style_rules:
+                        allowed = {float(item) for item in style_rules["allowed_font_sizes_px"]}
+                        unexpected = sorted(svg_info["font_sizes"] - allowed)
+                        if unexpected:
+                            errors.append(f"{figure_id} SVG: font sizes outside shared style rules {unexpected}")
+                    if "allowed_stroke_widths_px" in style_rules:
+                        allowed = {float(item) for item in style_rules["allowed_stroke_widths_px"]}
+                        unexpected = sorted(svg_info["stroke_widths"] - allowed)
+                        if unexpected:
+                            errors.append(f"{figure_id} SVG: stroke widths outside shared style rules {unexpected}")
                     if figure.get("require_editable_svg", True) and svg_info["visible_count"] == 0:
-                        errors.append(f"{figure_id} SVG: no editable vector/text elements")
+                        errors.append(f"{figure_id} SVG: no visible editable vector/text elements")
                     for href in svg_info["external_images"]:
                         if href.startswith("/") or ".." in Path(href).parts:
                             errors.append(f"{figure_id} SVG: non-portable image reference {href}")
@@ -414,6 +634,8 @@ def main() -> int:
             path = output_path(output, figure["png"], f"{figure_id}.png", errors)
             if path and path.is_file():
                 png_size = png_dimensions(path, errors)
+                if png_size:
+                    embedded_svg_hash = png_source_svg_hash(path, errors)
                 if png_size and expected_width is not None and expected_height is not None:
                     if png_size != (expected_width, expected_height):
                         errors.append(
@@ -430,6 +652,11 @@ def main() -> int:
             if actual_orientation != expected_orientation:
                 errors.append(
                     f"{figure_id}: orientation {actual_orientation}, expected {expected_orientation}"
+                )
+        if svg_hash and png_size and figure.get("require_png_svg_hash", True):
+            if embedded_svg_hash != svg_hash:
+                errors.append(
+                    f"{figure_id} PNG: Source-SVG-SHA256 does not match final SVG; render the final SVG again"
                 )
         if svg_info and png_size and svg_info["width"] and svg_info["height"]:
             svg_ratio = svg_info["width"] / svg_info["height"]
