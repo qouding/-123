@@ -13,9 +13,9 @@
 **核心交付是 `SKILL.md` 加一个经过实测的通用分析脚本。**
 
 - **`SKILL.md`**：定义一条强制有序、逐步留痕的分析流程。每一步都要求记录输入、规则、结果与状态；清洗默认「只报告、不静默改动」，任何删行/填补/去重都必须写明规则和行数影响；统计检验先做前提校验（正态性 Shapiro、方差齐性 Levene、样本量、多重比较），再据数据结构选择 Student t / Welch t / Mann-Whitney U / one-way ANOVA / Kruskal-Wallis / OLS 回归，并报告检验名、统计量、自由度与 p 值；图表按数据形态与结论意图选型并标注轴与单位；报告数字从计算对象回填，保证正文、表格、图形同源。
-- **`scripts/run_analysis.py`**：确定性、自包含（仅 numpy/pandas/scipy/matplotlib/seaborn）的参考流水线。读入 CSV 或 SQLite 表，产出 provenance（SHA-256、shape、dtype）、字段对齐、清洗与变更日志、描述统计、假设校验后的推断统计（含效应量 Cohen's d / η² / rank ε² 与组均值、回归系数的 95% CI）、图（直方图/箱线/散点/相关热力图）与 `report.md` + `analysis_summary.json`，并逐段容错（失败记录在案、不整体中断）。
+- **`scripts/run_analysis.py`**：确定性、自包含（仅 numpy/pandas/scipy/matplotlib/seaborn）的参考流水线。读入 CSV 或 SQLite 表，产出 provenance（SHA-256、shape、dtype）、字段对齐、清洗与变更日志、描述统计、假设校验后的推断统计（含效应量 Cohen's d / η² / rank ε² 与组均值、回归系数的 95% CI）、图（直方图/箱线/散点/相关热力图）与 `report.md` + `analysis_summary.json`，并逐段容错（失败记录在案、不整体中断）；同时自动生成 **`result_draft.json`**（预填完整 result 信封：inputs/cleaning/results/evidence/change_records/uncertainty/anomalies），Agent 只需补 `case_id` 与契约字段。
 - **`scripts/validate_result.py`**：结果完整性校验器。抽取 `output_contract` 字段清单后，逐字段核对 `result.json`（有效 JSON、`case_id` 非空、`status` 合法、每个必需字段存在且非空），缺哪个字段明确报出，避免「partial」收尾。
-- **`templates/report_template.md`**：脚本未覆盖场景下的人工报告骨架，保证可复核格式一致。
+- **`templates/report_template.md` + `templates/result_template.json`**：脚本未覆盖场景下的人工报告骨架与 `result.json` 骨架，保证可复核格式一致。
 - **`examples/` + `README.md`**：最小调用示例与「示意输出」（明确标注为示例），以及独立的使用/依赖/边界说明。
 
 **输入/输出与适用条件**：输入为 `/input/case.json`（含 `case_id` 与 `output_contract`）+ 数据文件 + `task.md`；输出为 `/app/output/result.json`（含 `output_contract` 全部字段 + `case_id`）及报告、图表、清洗表。适用：表格型科研数据的清洗、组间比较、相关/回归、基础分类、可视化与报告；不适用：深度学习、专业时序/地理/影像建模（这部分会如实标注为范围外并给出已完成部分）。
