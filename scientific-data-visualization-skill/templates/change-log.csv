@@ -1,0 +1,2 @@
+row,column,before,after,rule,reason
+<index>,<column>,<value before>,<value after>,<rule name>,<why this was applied and where it is documented>
