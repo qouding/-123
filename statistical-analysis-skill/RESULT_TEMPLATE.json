@@ -1,14 +1,14 @@
 {
   "case_id": null,
   "status": "ok",
-  "input": {"source": null, "table": null, "n_rows_raw": null, "n_cols": null},
+  "input": {"source": null, "table": null, "database": null, "n_rows_raw": null, "n_cols": null, "files": []},
   "data_dictionary": [
     {"name": null, "dtype_raw": null, "dtype_final": null, "unit": null, "role": null, "missing": null, "unique_count": null, "notes": null}
   ],
   "cleaning": {
-    "missing": {"n_rows": null, "per_column": {}, "per_column_pct": {}, "method": null, "rows_removed": null, "justification": null},
-    "outliers": {"method": "iqr+mad", "detected": [], "action": "keep", "justification": null},
-    "duplicates": {"exact": null, "near": null, "removed": null, "justification": null},
+    "missing": {"n_rows": null, "n_cols": null, "per_column": {}, "per_column_pct": {}, "method": null, "rows_removed": null, "justification": null},
+    "outliers": {"method": "iqr+mad", "detected": {}, "action": "flag_keep", "justification": null},
+    "duplicates": {"exact": null, "near": null, "removed": 0, "action": "flag_keep", "justification": null},
     "n_rows_final": null
   },
   "descriptive": {
@@ -16,8 +16,8 @@
     "categorical": {}
   },
   "assumptions": {
-    "normality": {"groups": []},
-    "homoscedasticity": {"test": "levene", "statistic": null, "p_value": null, "conclusion": null},
+    "normality": {"per_outcome": {}},
+    "homoscedasticity": {"per_outcome": {}},
     "independence": null,
     "design": null
   },
@@ -28,9 +28,10 @@
     "p_value": null,
     "p_adjusted": null,
     "multiple_comparison_correction": null,
-    "comparisons": []
+    "comparisons": [],
+    "per_outcome": {}
   },
-  "effect_size": {"name": null, "value": null, "ci_low": null, "ci_high": null, "direction": null, "interpretation": null},
+  "effect_size": {"name": null, "value": null, "ci_low": null, "ci_high": null, "direction": null, "interpretation": null, "per_outcome": {}},
   "confidence_intervals": {},
   "interpretation": null,
   "figures": [],

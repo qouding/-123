@@ -47,6 +47,10 @@
   "eta_squared": {
     "name": "eta_squared",
     "value": 0.6187057307384857,
+    "ci_low": 0.541704218208749,
+    "ci_high": 0.6978066895769047,
+    "ci_method": "within-group bootstrap percentile",
+    "ci_level": 0.95,
     "interpretation": "proportion of total variance explained by group"
   },
   "pairwise": [

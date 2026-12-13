@@ -42,6 +42,9 @@
 - `benchmark/self_test.py`：端到端自测基准（含缺失/异常/重复注入与复算校验）。
 - `evidence/`：公开 Iris 数据上的方法对照文本输出。
 
+### 结果完整性与保守清洗
+参考驱动默认保留并标记完全重复行，只有配置明确确认重复记录时才删除；三组及以上自动生成带 Holm 校正的两两比较与效应量；回归结果保留系数、SE、t、p、CI、残差诊断与 R² bootstrap CI。缺失超过 20% 的结局不自动下推断结论。每次运行都写 `result.json`、`report.md`、`run.log` 和代码副本，异常时保留 `partial/failed` 结果及契约字段。
+
 ## 三、好效果：对照方式与预期增益
 
 对照由平台统一进行：将相同三个固定案例（UCI Concrete / Iris / Wine 及 SQLite 数据库）分别交给**基础 Agent**（不加载 Skill）与**加载本 Skill 的 Agent**，比较实际输出。本 Skill 相对基础 Agent 的预期增益（具体数值以平台实测为准，此处为设计预期，不作实测成绩）：

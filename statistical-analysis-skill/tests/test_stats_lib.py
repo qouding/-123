@@ -93,6 +93,16 @@ def test_select_test():
                          {"groups": [{"conclusion": "non_normal"}] * 3}, homo) == "kruskal_wallis")
 
 
+def test_bootstrap_effect_cis():
+    g1 = [1.0, 2.0, 3.0, 4.0, 5.0]
+    g2 = [3.0, 4.0, 5.0, 6.0, 7.0]
+    rb = SL.rank_biserial(g1, g2, n_boot=200, seed=0)
+    check("rank-biserial has bootstrap CI", rb["ci_low"] is not None and rb["ci_high"] is not None)
+    check("rank-biserial direction matches scipy U1", rb["value"] > 0)
+    eta = SL.eta_squared_anova([g1, g2], n_boot=200, seed=0)
+    check("eta-squared has bootstrap CI", eta["ci_low"] is not None and eta["ci_high"] is not None)
+
+
 def test_linear_regression():
     # y = 2 + 3x exactly -> intercept 2, slope 3, R^2 = 1
     x = np.array([0.0, 1.0, 2.0, 3.0])
@@ -103,11 +113,20 @@ def test_linear_regression():
     check("regression r2=1", approx(r["r_squared"], 1.0))
     check("regression n", r["n"] == 4)
     check("regression has CI", r["coefficients"][1]["ci_low"] is not None)
+    x2 = np.arange(30, dtype=float)
+    y2 = 1.5 + 0.7 * x2 + np.sin(x2)
+    fit = SL.linear_regression(x2, y2, n_boot=20)
+    expected_adj = 1 - (1 - fit["r_squared"]) * (30 - 1) / (30 - 2)
+    check("adjusted R2 uses n-k with intercept", approx(fit["adjusted_r_squared"], expected_adj))
+    eps = SL.epsilon_squared_kruskal([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], n_boot=20)
+    from scipy import stats as _stats
+    expected_eps = _stats.kruskal([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]).statistic / 5
+    check("Kruskal epsilon-squared is H/(n-1)", approx(eps["value"], expected_eps))
 
 
 if __name__ == "__main__":
     for fn in [test_cohens_d, test_holm, test_bh, test_pearson_r_ci, test_cramers_v,
                test_eta_squared, test_anova, test_outliers_and_missing, test_select_test,
-               test_linear_regression]:
+               test_bootstrap_effect_cis, test_linear_regression]:
         fn()
     print(f"\n{PASS} checks passed.")

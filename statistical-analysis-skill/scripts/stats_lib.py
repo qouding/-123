@@ -270,33 +270,63 @@ def cohens_d(g1, g2, paired: bool = False, hedges: bool = True) -> dict:
             "n1": int(n1), "n2": int(n2), "direction": "group1_minus_group2"}
 
 
-def rank_biserial(g1, g2) -> dict:
+def _bootstrap_percentile_ci(values, seed=0):
+    values = np.asarray([v for v in values if np.isfinite(v)], dtype=float)
+    if len(values) < 100:
+        return None, None
+    lo, hi = np.percentile(values, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def rank_biserial(g1, g2, n_boot: int = 1000, seed: int = 0) -> dict:
     g1 = np.asarray(g1, dtype=float)
     g2 = np.asarray(g2, dtype=float)
     g1, g2 = g1[~np.isnan(g1)], g2[~np.isnan(g2)]
     u = stats.mannwhitneyu(g1, g2, alternative="two-sided").statistic
     n1, n2 = len(g1), len(g2)
     r = 1 - 2 * u / (n1 * n2)
-    return {"name": "rank_biserial_r", "value": float(r),
-            "direction": "positive means group1 tends larger"}
+    rng = np.random.default_rng(seed)
+    boots = []
+    for _ in range(n_boot):
+        b1 = rng.choice(g1, size=n1, replace=True)
+        b2 = rng.choice(g2, size=n2, replace=True)
+        bu = stats.mannwhitneyu(b1, b2, alternative="two-sided").statistic
+        boots.append(1 - 2 * bu / (n1 * n2))
+    lo, hi = _bootstrap_percentile_ci(boots)
+    return {"name": "rank_biserial_r", "value": float(r), "ci_low": lo, "ci_high": hi,
+            "ci_method": "within-group bootstrap percentile", "ci_level": 0.95,
+            "direction": "negative means group1 tends larger; positive means group2 tends larger"}
 
 
-def eta_squared_anova(groups) -> dict:
+def eta_squared_anova(groups, n_boot: int = 1000, seed: int = 0) -> dict:
     groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
-    allv = np.concatenate(groups)
-    grand = np.mean(allv)
-    ss_between = sum(len(g) * (np.mean(g) - grand) ** 2 for g in groups)
-    ss_total = float(np.sum((allv - grand) ** 2))
-    eta2 = float(ss_between / ss_total) if ss_total > 0 else float("nan")
-    return {"name": "eta_squared", "value": eta2, "interpretation": "proportion of total variance explained by group"}
+    def calc(gs):
+        allv = np.concatenate(gs)
+        grand = np.mean(allv)
+        ss_between = sum(len(g) * (np.mean(g) - grand) ** 2 for g in gs)
+        ss_total = float(np.sum((allv - grand) ** 2))
+        return float(ss_between / ss_total) if ss_total > 0 else float("nan")
+    eta2 = calc(groups)
+    rng = np.random.default_rng(seed)
+    boots = [calc([rng.choice(g, size=len(g), replace=True) for g in groups]) for _ in range(n_boot)]
+    lo, hi = _bootstrap_percentile_ci(boots)
+    return {"name": "eta_squared", "value": eta2, "ci_low": lo, "ci_high": hi,
+            "ci_method": "within-group bootstrap percentile", "ci_level": 0.95,
+            "interpretation": "proportion of total variance explained by group"}
 
 
-def epsilon_squared_kruskal(groups) -> dict:
+def epsilon_squared_kruskal(groups, n_boot: int = 1000, seed: int = 0) -> dict:
     groups = [np.asarray(g, dtype=float)[~np.isnan(np.asarray(g, dtype=float))] for g in groups]
     n = sum(len(g) for g in groups)
-    h = stats.kruskal(*groups).statistic
-    eps = (h - len(groups) + 1) / (n - len(groups)) if n > len(groups) else float("nan")
-    return {"name": "epsilon_squared", "value": float(eps),
+    def calc(gs):
+        h = stats.kruskal(*gs).statistic
+        return h / (n - 1) if n > 1 else float("nan")
+    eps = calc(groups)
+    rng = np.random.default_rng(seed)
+    boots = [calc([rng.choice(g, size=len(g), replace=True) for g in groups]) for _ in range(n_boot)]
+    lo, hi = _bootstrap_percentile_ci(boots)
+    return {"name": "epsilon_squared", "value": float(eps), "ci_low": lo, "ci_high": hi,
+            "ci_method": "within-group bootstrap percentile", "ci_level": 0.95,
             "interpretation": "proportion of variance in ranks explained by group"}
 
 
@@ -356,7 +386,8 @@ def benjamini_hochberg(p_values: Sequence[float]) -> List[float]:
 # Linear regression (OLS via normal equations; no statsmodels required)
 # --------------------------------------------------------------------------- #
 
-def linear_regression(X, y, feature_names=None, intercept: bool = True, alpha: float = 0.05) -> dict:
+def linear_regression(X, y, feature_names=None, intercept: bool = True, alpha: float = 0.05,
+                      n_boot: int = 500, seed: int = 0) -> dict:
     """Ordinary least squares on continuous predictors.
 
     Returns per-coefficient estimate, SE, t, p, and (1-alpha) CI, plus
@@ -389,23 +420,67 @@ def linear_regression(X, y, feature_names=None, intercept: bool = True, alpha: f
     s2 = float(resid @ resid) / dof
     xtx_inv = np.linalg.pinv(Xd.T @ Xd)
     se = np.sqrt(np.diag(xtx_inv) * s2)
-    tvals = beta / se
-    pvals = 2.0 * stats.t.sf(np.abs(tvals), dof)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tvals = beta / se
+        pvals = 2.0 * stats.t.sf(np.abs(tvals), dof)
+    for i, (b, s) in enumerate(zip(beta, se)):
+        if s == 0:
+            pvals[i] = 0.0 if abs(b) > 0 else 1.0
     tcrit = stats.t.ppf(1 - alpha / 2, dof)
     ss_tot = float(np.sum((y - np.mean(y)) ** 2))
     ss_res = float(resid @ resid)
-    r2 = float(1 - ss_res / ss_tot) if ss_tot > 0 else float("nan")
-    adj_r2 = float(1 - (1 - r2) * (n - 1) / (n - k - 1)) if n - k - 1 > 0 else float("nan")
-    f = float((ss_tot - ss_res) / (k - 1) / (ss_res / dof)) if (k > 1 and dof > 0 and ss_res > 0) else float("nan")
-    f_p = float(stats.f.sf(f, k - 1, dof))
+    r2 = float(1 - ss_res / ss_tot) if ss_tot > 0 else None
+    adj_r2 = float(1 - (1 - r2) * (n - 1) / (n - k)) if r2 is not None and n - k > 0 else None
+    if ss_res == 0 and ss_tot > 0:
+        f, f_p = None, 0.0  # perfect fit; F is undefined because residual variance is zero
+    elif k > 1 and dof > 0 and ss_res > 0:
+        f = float((ss_tot - ss_res) / (k - 1) / (ss_res / dof))
+        f_p = float(stats.f.sf(f, k - 1, dof))
+    else:
+        f, f_p = None, None
+    residual_normality = (check_normality(resid) if np.std(resid) > 0 else
+                          {"test": None, "statistic": None, "p_value": None,
+                           "conclusion": "not_assessable", "note": "zero residual variance"})
+    heteroscedasticity = {"test": "breusch_pagan", "statistic": None, "p_value": None,
+                          "conclusion": "not_assessable"}
+    if ss_res > 0 and k > 1:
+        aux_y = resid ** 2
+        aux_beta, *_ = np.linalg.lstsq(Xd, aux_y, rcond=None)
+        aux_resid = aux_y - Xd @ aux_beta
+        aux_ss_tot = float(np.sum((aux_y - np.mean(aux_y)) ** 2))
+        if aux_ss_tot > 0:
+            aux_r2 = max(0.0, 1 - float(aux_resid @ aux_resid) / aux_ss_tot)
+            lm = n * aux_r2
+            heteroscedasticity = {"test": "breusch_pagan", "statistic": float(lm),
+                                  "p_value": float(stats.chi2.sf(lm, k - 1)),
+                                  "conclusion": "heteroscedastic" if stats.chi2.sf(lm, k - 1) < 0.05 else "no_evidence"}
+    r2_lo = r2_hi = None
+    if n_boot and r2 is not None:
+        rng = np.random.default_rng(seed)
+        boot_r2 = []
+        for _ in range(n_boot):
+            idx = rng.integers(0, n, size=n)
+            xb, yb = Xd[idx], y[idx]
+            bb, *_ = np.linalg.lstsq(xb, yb, rcond=None)
+            rb = yb - xb @ bb
+            ssb_tot = float(np.sum((yb - np.mean(yb)) ** 2))
+            if ssb_tot > 0:
+                boot_r2.append(1 - float(rb @ rb) / ssb_tot)
+        r2_lo, r2_hi = _bootstrap_percentile_ci(boot_r2)
     return {
         "n": n, "k": k, "dof": dof,
         "coefficients": [
-            {"name": nm, "estimate": float(b), "se": float(s), "t": float(t),
-             "p_value": float(p), "ci_low": float(b - tcrit * s), "ci_high": float(b + tcrit * s)}
+            {"name": nm, "estimate": float(b), "se": float(s), "t": float(t) if np.isfinite(t) else None,
+             "p_value": float(p) if np.isfinite(p) else None,
+             "ci_low": float(b - tcrit * s), "ci_high": float(b + tcrit * s)}
             for nm, b, s, t, p in zip(names, beta, se, tvals, pvals)
         ],
         "r_squared": r2, "adjusted_r_squared": adj_r2,
+        "r_squared_ci_low": r2_lo, "r_squared_ci_high": r2_hi,
+        "r_squared_ci_method": "row-resampling bootstrap percentile",
+        "diagnostics": {"residual_normality": residual_normality,
+                        "heteroscedasticity": heteroscedasticity,
+                        "linearity": "inspect residual-versus-fitted plot; not established by a p-value alone"},
         "f_statistic": f, "f_p_value": f_p,
     }
 

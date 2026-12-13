@@ -65,12 +65,12 @@ df1 = k−1, df2 = 1/[3/(k²−1)·λ]
 | 两组均值差 | Cohen's d | (M₁−M₂)/s_pooled，s_pooled=√[((n₁−1)s₁²+(n₂−1)s₂²)/(n₁+n₂−2)] | 0.2/0.5/0.8 |
 | 小样本校正 | Hedges' g | d·[1 − 3/(4(n₁+n₂)−9)] | 同上 |
 | 配对 | Cohen's dz | mean(diff)/SD(diff) | 同上 |
-| Mann-Whitney | 秩双列相关 r | 1 − 2U/(n₁n₂) | 0.1/0.3/0.5 |
+| Mann-Whitney | 秩双列相关 r | 1 − 2U₁/(n₁n₂)（U₁ 为 SciPy 第一组 U；负值表示第一组倾向更大） | 0.1/0.3/0.5 |
 | ANOVA | η² | SS_between/SS_total | 0.01/0.06/0.14 |
-| Kruskal-Wallis | ε² | (H−k+1)/(n−k) | 0.01/0.06/0.14 |
+| Kruskal-Wallis | ε² | H/(n−1) | 0.01/0.06/0.14 |
 | 相关 | Pearson r / Spearman ρ | — | 0.1/0.3/0.5 |
 | 分类关联 | Cramér's V | √(χ²/(n·min(r−1,c−1))) | 0.1/0.3/0.5 |
-| 回归解释比例 | R² / 调整 R² | 1−SS_res/SS_tot；1−(1−R²)(n−1)/(n−k−1) | 0.02/0.13/0.26（Cohen 建议，粗略） |
+| 回归解释比例 | R² / 调整 R² | 1−SS_res/SS_tot；1−(1−R²)(n−1)/(n−k)，k 含截距 | 0.02/0.13/0.26（Cohen 建议，粗略） |
 
 阈值仅为「粗略参考」，实际意义须结合领域背景与 CI 上下限判断。
 
@@ -84,11 +84,11 @@ df1 = k−1, df2 = 1/[3/(k²−1)·λ]
 SE(β) = √(diag((XᵀX)⁻¹)·s²)
 t = β/SE(β)；p = 2·P(T > |t|, df=n−k)
 系数 95% CI = β ± t_{0.975,n−k}·SE(β)
-R² = 1 − SS_res/SS_tot；调整 R² = 1 − (1−R²)(n−1)/(n−k−1)
+R² = 1 − SS_res/SS_tot；调整 R² = 1 − (1−R²)(n−1)/(n−k)，k 为含截距的参数个数
 F = [(SS_tot−SS_res)/(k−1)] / [SS_res/(n−k)]
 ```
 
-实现见 `scripts/stats_lib.py::linear_regression`（仅 numpy/scipy，无 statsmodels）。
+实现见 `scripts/stats_lib.py::linear_regression`（仅 numpy/scipy，无 statsmodels）。残差正态性用 Shapiro-Wilk；异方差用 Breusch–Pagan 辅助回归（LM=n·R²_aux，渐近 χ²）；$R^2$ 的 95% CI 采用固定种子的整行重抽样 bootstrap 分位数。线性关系仍需结合残差—拟合值图判断，不能由某个 p 值单独证明。
 
 ## 6. 置信区间
 
@@ -98,6 +98,7 @@ F = [(SS_tot−SS_res)/(k−1)] / [SS_res/(n−k)]
   CI = d ± 1.96·SE
   ```
 - Pearson r 的 95% CI：Fisher z 变换 `z = atanh(r)`，`SE = 1/√(n−3)`，反变换 `r = tanh(z ± 1.96·SE)`。
+- 秩双列相关、η²、Kruskal–Wallis ε² 的 95% CI：在各组内有放回重抽样（固定种子 0，默认 1000 次），取 bootstrap 分布的 2.5% 与 97.5% 分位数；结果注明 `ci_method=within-group bootstrap percentile`。
 - CI 含义：对总体参数的估计不确定范围，非个体取值范围。95% CI 不含无效值（均值差为 0、比值/OR 为 1）与 α=0.05 双侧检验结论一致；不一致时先查口径（单/双侧、校正前后、成对删除）。
 
 ## 7. 多重比较校正

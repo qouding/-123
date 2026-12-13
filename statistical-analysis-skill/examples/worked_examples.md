@@ -17,15 +17,17 @@
 **核心输出**（节选）：
 ```json
 {
-  "analysis": {
-    "correlation_matrix": {"cement": {"strength": 0.498}, "water": {"strength": -0.29}},
-    "pairs": [
+  "inference": {
+    "test": "correlation",
+    "comparisons": [
       {"pair": ["cement", "strength"],
        "inference": {"test": "pearson_correlation", "statistic": 0.498, "n": 1030, "p_value": 1.2e-64},
        "ci": {"ci_low": 0.45, "ci_high": 0.54, "method": "fisher_z"},
        "effect_size": {"name": "pearson_r", "value": 0.498}}
     ]
   },
+  "effect_size": {"name": "pearson_r", "per_outcome": {"cement-strength": {"name": "pearson_r", "value": 0.498}}},
+  "confidence_intervals": {"cement-strength": [0.45, 0.54]},
   "interpretation": "cement 与 strength 呈中等正相关（r=0.50, 95% CI [0.45,0.54]）。"
 }
 ```

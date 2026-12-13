@@ -23,9 +23,9 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 1. 读 `/input/case.json`，提取 `case_id`、`data`（CSV/SQLite 路径或表名）、`outcome`/`group`（若有）、`design`、`task`、`output_contract`。
 2. 把上述信息写成一个配置 JSON，运行 Skill 自带的参考流水线：
    ```
-   python scripts/analyze.py --config case_config.json --out /app/output --seed 0
+   python /skills/weekly-skill/scripts/analyze.py --config case_config.json --out /app/output --seed 0
    ```
-   `scripts/analyze.py` 会：加载 SQLite/CSV → 建数据字典 → 识别并报告缺失/异常/重复 → 描述统计 → 正态性/方差齐性检验 → 选检验 → 推断 + 多重比较校正 → 效应量 + 95% CI → 出图 → 写 `result.json` 与 `report.md`。脚本在 Skill 目录下；若路径不同，先 `find / -name analyze.py 2>/dev/null` 定位，或把 `scripts/` 下代码复制到工作目录后运行。
+   `scripts/analyze.py` 会：加载 SQLite/CSV → 建数据字典 → 识别并报告缺失/异常/重复 → 描述统计 → 正态性/方差齐性检验 → 选检验 → 推断 + 三组及以上 Holm 两两比较 → 效应量 + 95% CI → 出图 → 写 `result.json`、`report.md`、`run.log` 与代码副本。默认**保留并标记**完全重复行，只有配置明确授权 `duplicate_policy=drop_confirmed_records` 时才去重。脚本安装在 `/skills/weekly-skill/scripts/`；若该路径不可用，先定位本 Skill 的实际安装目录后运行其 `scripts/analyze.py`。
 3. 打开 `/app/output/result.json`，逐键核对 `output_contract`：脚本**会自动回显契约键名**（缺失的填 `null`）。契约里要求但脚本没算的字段，用脚本已算出的中间量补上；仍无法计算的填 `null` 并在 `uncertainty` 说明。
 4. 逐条核对硬规则 3/4/5 已在结果中体现；缺什么就补什么。
 5. 确认 `case_id`、`status`（ok/partial/failed）正确，图表/清洗表/脚本/日志都在 `/app/output/`，`figures`/`code.scripts` 给相对路径。
@@ -35,7 +35,7 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 
 **何时使用**：任务涉及对一份真实科研数据完成统计描述、两组/多组差异比较、相关性、效应量与置信区间、结果解释，或要求输出可复核的统计报告与图表时。
 
-**适用**：横断面或实验数据；连续、有序、二分类/多分类变量；独立或配对设计；单表 CSV/TSV 或 SQLite 数据库。
+**适用**：横断面或实验数据；连续、有序、二分类/多分类变量；独立或配对设计；单表 CSV/TSV 或 SQLite 数据库。参考驱动自动执行独立组比较、相关与 OLS；配对设计必须另有明确受试者/配对 ID 并核对差值结构，否则只交付描述统计并标 `partial`，不得套用独立样本两两检验。
 
 **不适用（须明确说明）**：纵向/生存数据（需专门的重复测量、混合模型或生存分析）、高维组学（需专门的批次校正与多重检验控制）、因果推断、实验设计与样本量估算、论文写作。遇到这些情况，报告「超出范围」并说明需要人工或专门工具，不硬套本流程。
 
@@ -109,8 +109,8 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 
 ### 4.3 重复记录
 - **识别**：先确定主键（如样本 ID）。`DataFrame.duplicated()` 查完全重复行；对 ID 相同但值不同的记录，检查是否为重复测量、重复录入或应合并的多行。
-- **处理**：完全重复且确认非重复测量 → 去重并报告删除行数与理由；疑似重复但无法确定 → 保留并在异常说明中标注，不擅自删除。
-- **禁止**：不去重导致样本量虚高；把重复测量误当重复记录删除。
+- **处理**：默认只标记、保留；没有完全重复且**有稳定记录 ID 或外部规则确认其为重复录入**时才去重，并报告删除行数与依据；无 ID 的相同测量值可能来自不同个体，不得直接删除。
+- **禁止**：把已确认的重复录入保留而虚增样本量；把合法重复测量误当重复记录删除。
 - 记录到 `cleaning.duplicates`：`exact`、`near`、`removed`、`justification`。
 
 ### 4.4 统计假设
@@ -160,12 +160,12 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
   - 95% CI：SE_d = √[(n₁+n₂)/(n₁n₂) + d²/(2(n₁+n₂))]，CI = d ± 1.96·SE_d。
   - 解读阈值（仅作粗略参考，须结合领域）：|d|≈0.2 小、0.5 中、0.8 大。
 - **Welch 情形**：用 Glass's Δ = (M₁−M₂)/s_control 或仍报告 Hedges' g 并注明所用分母。
-- **Mann-Whitney**：秩双列相关 r = 1 − 2U/(n₁n₂)，解释为「一组高于另一组的概率优势」。
+- **Mann-Whitney**：秩双列相关 r = 1 − 2U₁/(n₁n₂)，其中 U₁ 为 SciPy 对第一组返回的 U；负值表示第一组倾向更大，解释为「一组高于另一组的概率优势」。
 - **ANOVA 解释比例**：η² = SS_between/SS_total；广义 η²（有重复测量时）η²_G = SS_effect/(SS_effect+SS_subjects+SS_error)。
-- **Kruskal-Wallis**：ε² = H/((n²−1)/(n+1))（epsilon-squared），或 η²_H = (H−k+1)/(n−k)。
+- **Kruskal-Wallis**：ε² = H/(n−1)（epsilon-squared）；若改用 η²_H = (H−k+1)/(n−k)，必须明确标为 η²_H，不与 ε² 混用。
 - **相关**：Pearson r 直接报告；其 95% CI 用 Fisher z 变换：z=atanh(r)，SE=1/√(n−3)，CI 反变换。
 - **分类关联**：Cramér's V = √(χ²/(n·min(r−1,c−1)))。
-- **回归解释比例**：R² = 1 − SS_res/SS_tot；调整 R² = 1 − (1−R²)(n−1)/(n−k−1)；单个预测变量效应量为标准化系数或该系数的 95% CI（不跨越 0 表示与检验一致）。
+- **回归解释比例**：R² = 1 − SS_res/SS_tot；调整 R² = 1 − (1−R²)(n−1)/(n−k)，其中 k 为含截距的参数个数；单个预测变量效应量为标准化系数或该系数的 95% CI（不跨越 0 表示与检验一致）。
 - **两两比较效应量**：仍用上述两组口径，方向写清（如「组 A − 组 B」为正表示 A 更大）。
 
 **置信区间含义**：区间是「对总体参数估计的不确定性范围」，不是「个体取值的范围」。区间与检验应一致：若 95% CI 不跨越无效值（0 或 1），则与 α=0.05 的显著性检验结论一致；若出现不一致，检查口径（如单侧 vs 双侧、校正前后）。
