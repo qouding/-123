@@ -17,6 +17,8 @@ description: >-
 
 ## 0. 定位、边界与铁律
 
+**本 Skill 只解决一个明确问题**：把给定科研数据做成一张**完整、正确、可复现、可发表、可溯源核对**的图。选型、编码、标注、可读性、导出这五个方向都是服务于这个单一目标的规则，而不是五个并列的"产品"。
+
 - **做**：数据口径、图表选择、编码、标注图注、可读性、发表级导出、从数据到成图的可复现链条、增益与溯源测量。
 - **不做**：实验设计、统计方法创新、论文写作、图像后期美化；**不写预制答案、不补造数据、不依据错误的领域标签造值**。
 - **不适用**：数据无法解析、无数据字典且字段语义不可判定时如实报告，不硬画。
@@ -59,6 +61,11 @@ python "$SKILL_DIR/scripts/contract.py" skeleton --case /input/case.json --out /
 ### 第 2 步 [核心] 数据审计（先定口径，再画图）
 
 ```bash
+# 原始快照（复现证据）：先复制原文件，之后任何处理都不动原件
+mkdir -p /app/work/original_snapshot && cp <数据> /app/work/original_snapshot/
+# 记录软件版本（复现证据）
+python -c "import sys,numpy,pandas,matplotlib,scipy; print('py',sys.version.split()[0],'np',numpy.__version__,'pd',pandas.__version__,'mpl',matplotlib.__version__,'scipy',scipy.__version__)" > /app/work/versions.txt
+# 审计
 python "$SKILL_DIR/scripts/data_audit.py" --input <数据> --out /app/work/audit.json \
     --cleaned /app/work/cleaned.csv --changelog /app/work/change-log.csv
 # SQLite 加 --table <表名>
@@ -205,6 +212,8 @@ python "$SKILL_DIR/scripts/contract.py" verify --case "$SKILL_DIR/examples/case.
 
 合成材料里催化剂量缺失：正确交付写 "not reported"（不估计）；误差线声明为 SD 且 n=3，而不是猜 SEM/CI。
 
+**示意输出**（均标明为示例）：`examples/sample-output/` 内含 `result.example.json`、`caption.example.txt`、`stats.example.json`，展示上述命令产物的结构与格式；`examples/README.md` 说明其合成性质。
+
 ## 8. 脚本、模板与自测
 
 | 资源 | 用途 |
@@ -220,7 +229,14 @@ python "$SKILL_DIR/scripts/contract.py" verify --case "$SKILL_DIR/examples/case.
 | `templates/` | `figure-contract.json`、`change-log.csv`、`result-skeleton.json` |
 | `examples/` | 合成接口示例（非答案） |
 
-依赖：Python 3.10+；`numpy`/`pandas`/`matplotlib`/`scipy`（平台 `scientific-python` 工具链）；`contract.py`、`gain_check.py`、`figure_qa.py`、`figure_contract.py` 仅标准库。无网络、无 pip、无个人文件依赖。自测：`python "$SKILL_DIR/tests/self_test.py"`（0 失败退出）。
+**依赖与安装**（无需手动安装）：
+
+- **Python**：3.10+（3.11/3.12 均可）。
+- **第三方包**：`numpy`、`pandas`、`matplotlib`、`scipy`——由平台 `scientific-python` 工具链预装，来源为运行时 `environment/resources.yaml` 所列；版本在运行时用 §2 第 2 步的 `versions.txt` 记录，不硬编码到脚本。
+- **标准库脚本**：`contract.py`、`gain_check.py`、`figure_qa.py`、`figure_contract.py` 仅用 Python 标准库，零第三方依赖。
+- **路径约定**：所有脚本以 `"$SKILL_DIR/scripts/..."` 调用，`SKILL_DIR` 见 §0；无网络、无 `pip install`、无个人文件依赖。
+
+自测：`python "$SKILL_DIR/tests/self_test.py"`（0 失败退出）。
 
 ## 9. 维护
 
