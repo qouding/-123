@@ -93,6 +93,22 @@ def norm_name(s: str) -> str:
     return "".join(ch for ch in str(s).lower() if ch.isalnum())
 
 
+def _cell_norm(v):
+    """把单元格规范化为可比较的元组 (kind, canonical, unit)。
+
+    数值比较用 Decimal 字符串，单位归一后比较；文本比较用去空白/全角/大小写后的形式。
+    """
+    if v is None:
+        return ("none", "", "")
+    s = sc.repair_mojibake(str(v))
+    s = sc.fullwidth_to_halfwidth(s).strip()
+    n = sc.normalize_number(s)
+    if n and n["value"] is not None and not n["sign"]:
+        unit = sc._norm_unit(n["unit"])
+        return ("num", str(n["value"]), unit)
+    return ("str", s.lower(), "")
+
+
 def log(msg: str, log_path: str):
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(f"[{now_iso()}] {msg}\n")
@@ -231,14 +247,26 @@ class CaseRunner:
 
     # -- 清洗 --------------------------------------------------------------
     def clean(self, df):
-        # 0) 乱码修复（含 rules.encoding_fixes 追加映射）
+        # 0) 乱码修复（含 rules.encoding_fixes 追加映射），逐格记录变更
+        df0 = df.copy()
         df = sc.repair_mojibake_df(df)
+        for col in df0.columns:
+            if df0[col].dtype != object:
+                continue
+            for i in df0.index:
+                orig, fixed = df0.at[i, col], df.at[i, col]
+                if orig != fixed:
+                    self.change_records.append(sc.change_record(
+                        i, col, "R-enc", "repair_encoding", orig, fixed,
+                        evidence="mojibake", reason="编码乱码修复"))
         # 1) 删除指定列
         for c in self.rules.get("drop_columns", []):
             if c in df.columns:
                 df = df.drop(columns=[c])
         # 记录"数据列"（清洗后新增的 _anomaly/_missing_kind 标记列不算数据列）
         self.data_columns = list(df.columns)
+        # 1.5) 源锚定：用原论文抽取的 source_table 逐格对照并修复注入错误
+        df = self.apply_source_table(df)
         # 2) 缺失分类（不改值，只统计；flag 列在字段级处理里加）
         # 3) 单位换算（可逆，写变更日志）
         target_units = self.rules.get("target_units", {})
@@ -329,26 +357,86 @@ class CaseRunner:
         self.df = df
         return df
 
+    def apply_source_table(self, df):
+        """源锚定：把转写表与 rules.source_table（从原论文抽取的金标准）逐格对照。
+
+        - 用主键对齐行（无主键则按行序，行数不一致时警告）。
+        - 单元格经 _cell_norm 规范化后比较；不一致即视为注入错误，改为源值，
+          写变更日志并标注证据（source_table 行/列）。
+        """
+        src = self.rules.get("source_table")
+        if not src:
+            return df
+        p = self._abs(src)
+        if not os.path.exists(p):
+            self.uncertainty.append(f"rules.source_table 未找到: {src}")
+            return df
+        sdf, _ = self.read_table(p)
+        sdf = sc.repair_mojibake_df(sdf)
+        keys = [k for k in self.rules.get("primary_keys", []) if k in df.columns and k in sdf.columns]
+        compare_cols = [c for c in self.data_columns if c in sdf.columns and c not in keys]
+        n_fixed = 0
+        if keys:
+            # 按主键对齐：归一化主键 → 源行索引
+            src_index = {}
+            for i, row in sdf.iterrows():
+                ktup = tuple(sc.normalize_key(row[k]) for k in keys)
+                src_index[ktup] = row
+            for i, row in df.iterrows():
+                ktup = tuple(sc.normalize_key(row[k]) for k in keys)
+                srow = src_index.get(ktup)
+                if srow is None:
+                    self.uncertainty.append(f"源表无主键 {ktup}，行 {i} 未源核。")
+                    continue
+                for c in compare_cols:
+                    if _cell_norm(row[c]) != _cell_norm(srow[c]):
+                        orig, new = row[c], srow[c]
+                        df.at[i, c] = new
+                        self.change_records.append(sc.change_record(
+                            i, c, "R-src", "source_fix", orig, new,
+                            evidence=f"source_table row(keys={ktup}) col={c}", reason="原论文金标准值"))
+                        n_fixed += 1
+        else:
+            if len(df) != len(sdf):
+                self.uncertainty.append(f"source_table 行数({len(sdf)})与转写表({len(df)})不一致，按行序对齐前 min 行。")
+            for i, (row, srow) in enumerate(zip(df.iterrows(), sdf.iterrows())):
+                ri, rv = row
+                si, sv = srow
+                for c in compare_cols:
+                    if _cell_norm(rv[c]) != _cell_norm(sv[c]):
+                        df.at[ri, c] = sv[c]
+                        self.change_records.append(sc.change_record(
+                            ri, c, "R-src", "source_fix", rv[c], sv[c],
+                            evidence=f"source_table row {i} col {c}", reason="原论文金标准值"))
+                        n_fixed += 1
+        if n_fixed:
+            log(f"source_table cross-check: {n_fixed} cells fixed", self.run_log)
+        else:
+            self.uncertainty.append("已按 source_table 源核，未发现差异。")
+        return df
+
     # -- 产物 --------------------------------------------------------------
     def emit(self):
         out = self.output_dir
         cleaned = os.path.join(out, "cleaned_data.csv")
         self.df.to_csv(cleaned, index=False, encoding="utf-8-sig")
+        # 先跑结果产出模块（统计/图表/查询，可能追加变更记录），保证后续日志完整
+        stat_path = self.descriptive_stats(out)
+        chart_path = self.make_chart(out)
+        query_path = self.query_database(out)
+        # 变更日志（此刻已含清洗 + 源核 + 查询等全部变更）
         change_log = os.path.join(out, "change_log.csv")
         if self.change_records:
-            cl = sc.change_log_df(self.change_records)
-            cl.to_csv(change_log, index=False, encoding="utf-8-sig")
+            sc.change_log_df(self.change_records).to_csv(change_log, index=False, encoding="utf-8-sig")
         else:
             with open(change_log, "w", encoding="utf-8") as f:
                 f.write("record_id,field,rule_id,action,original,result,evidence,reason,timestamp\n")
         # 应用后的规则表（输出）
-        rules_applied = {
+        write_json(os.path.join(out, "rules_applied.json"), {
             "schema_version": "1.0", "case_id": self.case_id,
             "generated_at": now_iso(), "input_plan": self.rules,
             "n_changes": len(self.change_records),
-        }
-        rules_path = os.path.join(out, "rules_applied.json")
-        write_json(rules_path, rules_applied)
+        })
         # 质量报告（由清洗表复算；只统计数据列，不含标记列）
         key_cols = self.rules.get("primary_keys", [])
         data_df = self.df[self.data_columns]
@@ -359,14 +447,9 @@ class CaseRunner:
                                                      qc_limits=qc_limits)
         self.report_ok = ok
         self.report = report
-        qr = self._quality_report(report, ok, mismatches)
         with open(os.path.join(out, "quality_report.md"), "w", encoding="utf-8") as f:
-            f.write(qr)
+            f.write(self._quality_report(report, ok, mismatches))
         shutil.copy2(os.path.join(self.work_dir, "raw_manifest.json"), os.path.join(out, "raw_manifest.json"))
-        # 结果产出模块：描述性统计（总是生成）、图表/数据库查询（按 rules 显式要求）
-        stat_path = self.descriptive_stats(out)
-        chart_path = self.make_chart(out)
-        query_path = self.query_database(out)
         log(f"emit done: cleaned={cleaned}, changes={len(self.change_records)}, report_ok={ok}", self.run_log)
         self.artifact_paths = {
             "cleaned_table": "cleaned_data.csv",
