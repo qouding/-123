@@ -23,7 +23,8 @@
 
 | 键 | 含义 |
 |-|-|
-| `table_file` | 主数据表路径（相对 `/input/materials` 或绝对） |
+| `table_file` | 转写数据表路径（相对 `/input/materials` 或绝对） |
+| `source_table` | 从原论文抽取的金标准表路径；逐格对照转写表、修复注入错误 |
 | `target_units` | 字段 → 目标单位（字典声明） |
 | `qc_limits` | 字段 → `{lo, hi}` 物理/QC 上下限 |
 | `primary_keys` | 真实主键列组合 |
