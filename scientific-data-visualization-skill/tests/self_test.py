@@ -21,7 +21,9 @@ SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
 
 import contract  # noqa: E402
+import figure_contract  # noqa: E402
 import gain_check  # noqa: E402
+import stats_helper  # noqa: E402
 import vizlib  # noqa: E402
 
 HAS_PANDAS = True
@@ -118,6 +120,34 @@ def test_gain_check():
         check("negative: fabricated number ungrounded", 999.9 in g["ungrounded"])
 
 
+def test_figure_contract():
+    print("[figure_contract]")
+    m = figure_contract.init_manifest()
+    check("init has all required fields",
+          all(k in m for k in figure_contract.REQUIRED))
+    check("empty manifest fails check (negative)",
+          len(figure_contract._check_fields(m)) > 0)
+    filled = dict(m)
+    filled.update({
+        "case_id": "T", "chart_type": "bar", "analysis_goal": "comparison",
+        "x_label": "group", "y_label": "yield (%)", "legend": "group",
+        "error_bar": {"kind": "SD", "n": 3, "declared": True},
+        "significance": {"test": "Welch t", "alpha": 0.05, "markers": "ns", "effect_size": "d"},
+        "palette": {"hexes": ["#0072B2"], "cvd_safe": True, "greyscale_note": "x"},
+        "color_scale_range": "n/a", "panel_labels": ["a"], "caption": "caption",
+        "data_source": "d.csv", "plotted_values": []})
+    check("filled manifest passes check", figure_contract._check_fields(filled) == [])
+
+
+def test_stats_helper():
+    print("[stats_helper]")
+    desc = stats_helper.describe([1.0, 2.0, 3.0])
+    check("describe computes n/mean/sd", desc["n"] == 3 and abs(desc["mean"] - 2.0) < 1e-9
+          and desc["sd"] is not None)
+    cmp = stats_helper.compare([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], ("A", "B"))
+    check("compare has group summaries", "groups" in cmp and "A" in cmp["groups"])
+
+
 def test_figure_qa():
     print("[figure_qa (png geometry)]")
     # read_png_geometry lives in vizlib; exercised with a real PNG here.
@@ -148,6 +178,8 @@ def main():
     test_data_audit()
     test_vizlib()
     test_gain_check()
+    test_figure_contract()
+    test_stats_helper()
     test_figure_qa()
     print(f"\n{FAIL} failures, {PASS + FAIL} assertions")
     return 1 if FAIL else 0

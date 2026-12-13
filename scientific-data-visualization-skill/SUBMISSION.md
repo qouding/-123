@@ -17,7 +17,7 @@
 - **输出**：清洗表、统计结果、图件（PDF/SVG/PNG）、绘图代码、图注、审计/质检/变更日志、`result.json`（保留原始 `case_id` 与全部 `output_contract` 字段）。
 - **适用条件**：给定结构化科研数据 + 明确分析目的；**不适用**于数据不可解析、无数据字典且字段语义不可判定、或需要纯交互式探索的场景。
 
-六个脚本对应六个可独立复用的能力：`contract.py`（契约提取/骨架/校验）、`data_audit.py`（数据口径审计）、`vizlib.py`（选型、配色、误差线、标注、导出）、`figure_qa.py`（导出后质检）、`gain_check.py`（溯源与增益测量）。脚本仅依赖平台声明的 `scientific-python`（numpy/pandas/matplotlib）与标准库，无网络、无个人文件依赖。流程采用「完成度优先」：核心交付（图 + 图注 + `result.json`）先落地，成图质检与增益测量后置，保证预算紧张时仍有可复核的完整产物。
+八个脚本对应八个可独立复用的能力：`contract.py`（契约提取/骨架/校验）、`data_audit.py`（数据口径审计）、`stats_helper.py`（从数据重算 n/mean/SD/SEM/CI/正态性/方差齐性/t 检验/效应量）、`vizlib.py`（选型、配色、误差线、标注、导出）、`figure_contract.py`（图件契约：要素齐全校验 + plotted_values 与源数据逐值核对）、`figure_qa.py`（导出后质检）、`gain_check.py`（溯源与增益测量）。脚本仅依赖平台声明的 `scientific-python`（numpy/pandas/matplotlib/scipy）与标准库，无网络、无个人文件依赖。流程采用「完成度优先」：核心交付（图 + 图注 + 图件契约 + `result.json`）先落地，成图质检与增益测量后置，保证预算紧张时仍有可复核的完整产物。
 
 ## 好效果
 
@@ -27,9 +27,10 @@
 2. **口径可复核**：缺失、零、不适用三态分离；异常值只报告不静默删除；每条清洗规则带前后值对照，输入文件永不修改。
 3. **统计口径明确**：误差线强制声明 SD/SEM/CI 与 n；p 值配效应量与区间；显著性标记对应真实检验。
 4. **导出可用**：矢量 + ≥300 dpi PNG、字体嵌入、栏宽匹配、最小字号下限；`figure_qa.py` 读真实字节检查分辨率/字体/占位符，而非看预览。
-5. **契约合规**：`contract.py verify` 保证 `result.json` 保留原始 `case_id` 与全部 `output_contract` 字段，缺失/失败如实写 `status` 与 `limitations`。
-6. **增益可测量**：`gain_check.py` 输出 `grounding`（答案数值溯源到源数据的比例）与 `coverage`（结论被源材料支持的比例），并可与基线答案比较得到 delta；伪造值被单独列出，不静默圆整。
-7. **证据可复跑**：`tests/self_test.py` 提供 20 项确定性自测（含 5 个负例对照），脚本行为离线可复现。
+5. **契约合规**：`contract.py verify` 保证 `result.json` 保留原始 `case_id` 与全部 `output_contract` 字段；`figure_contract.py` 保证每张图的标目/单位/图例/误差线/显著性/色标/图注/面板编号/导出要素齐全，并把 `plotted_values` 与源数据逐值核对，缺失/失败如实写 `status` 与 `limitations`。
+6. **统计口径正确**：`stats_helper.py` 从数据重算 n/mean/SD/SEM/CI/正态性/方差齐性/检验/效应量，误差线与显著性标记建立在真实检验上，而非手填。
+7. **增益可测量**：`gain_check.py` 输出 `grounding`（答案数值溯源到源数据的比例）与 `coverage`（结论被源材料支持的比例），并可与基线答案比较得到 delta；伪造值被单独列出，不静默圆整。
+8. **证据可复跑**：`tests/self_test.py` 提供 25 项确定性自测（含 8 个负例对照），脚本行为离线可复现。
 
 以上增益都由随附脚本与示例端到端运行支撑，评审可逐条复跑核验；本说明不含任何账号凭证或 API Key。
 
