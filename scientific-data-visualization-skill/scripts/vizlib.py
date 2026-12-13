@@ -181,8 +181,8 @@ def error_bar_advice(n: int, values: Optional[np.ndarray] = None) -> dict:
 
 
 def significance_marker(p: float, alpha: float = 0.05) -> str:
-    if p is None or (isinstance(p, float) and (math.isnan(p))):
-        return "ns"
+    if p is None or (isinstance(p, float) and math.isnan(p)):
+        return "not_tested"
     if p < 0.001:
         return "***"
     if p < 0.01:
@@ -220,9 +220,10 @@ def apply_style(base_font_size: float = 8.0, width_cm: float = 8.9) -> None:
     cjk = _cjk_fonts()
     if cjk:
         plt.rcParams["font.sans-serif"] = cjk + list(plt.rcParams["font.sans-serif"])
-    # Figure sized to the target single/double column width.
-    h = width_cm * 0.75 if width_cm < 10 else width_cm * 0.55
-    plt.rcParams["figure.figsize"] = (width_cm / 2.54, h)
+    # Keep both dimensions in inches; width_cm is only a physical-size input.
+    ratio = 0.75 if width_cm < 10 else 0.55
+    height_in = width_cm * ratio / 2.54
+    plt.rcParams["figure.figsize"] = (width_cm / 2.54, height_in)
 
 
 def _cjk_fonts() -> List[str]:
