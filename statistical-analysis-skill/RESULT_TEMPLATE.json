@@ -8,7 +8,7 @@
   "cleaning": {
     "missing": {"n_rows": null, "n_cols": null, "per_column": {}, "per_column_pct": {}, "method": null, "rows_removed": null, "justification": null},
     "outliers": {"method": "iqr+mad", "detected": {}, "action": "flag_keep", "justification": null},
-    "duplicates": {"exact": null, "near": null, "removed": 0, "action": "flag_keep", "justification": null},
+    "duplicates": {"exact": null, "near": null, "removed": 0, "action": "drop_exact_duplicates", "justification": null},
     "n_rows_final": null
   },
   "descriptive": {

@@ -12,7 +12,7 @@
 |---|---|
 | 缺失值被当成 0 参与计算 | 区分真缺失与哨兵值，报告缺失模式，按比例选择处理并给理由 |
 | 异常值不识别直接进均值 | IQR + MAD 双方法检出，先查录入/单位错误，保留并标注 |
-| 重复记录不去重，样本量虚高 | 默认标记并保留；仅在有主键或外部依据确认重复录入后去重并报告 |
+| 重复记录不去重，样本量虚高 | 独立记录默认删除完全重复行并留痕；配对/重复测量或显式 `flag_keep` 时保留 |
 | 三组数据塞进两样本 t 检验 | 先做正态性/方差齐性检验，按分布、样本量与设计选检验 |
 | 报告只有 p 值 | 结论 = 效应量 + 95% CI + 检验证据 + 实际意义判断 |
 | 多重比较不校正 | 三组及以上两两比较用 Holm-Bonferroni / BH 校正 |
@@ -63,7 +63,7 @@ pip install -r requirements.txt
 # case.json 声明数据来源、结局/分组变量、任务类型与 output_contract
 python scripts/analyze.py --config /input/case.json --out /app/output --seed 0
 ```
-产物：`/app/output/result.json`（结构化结果）、`cleaned_data.csv`（清洗后数据）、`report.md`（人读报告）、`run.log`（运行日志）、`code/`（代码副本）及若干 `fig_*.png`（图表）。完全重复行默认只标记、不删除；只有配置明确确认其为重复记录时才去重。
+产物：`/app/output/result.json`（结构化结果）、`cleaned_data.csv`（清洗后数据）、`report.md`（人读报告）、`run.log`（运行日志）、`code/`（代码副本）及若干 `fig_*.png`（图表）。独立记录任务默认删除完全重复行并报告删除数；配对/重复测量或显式 `duplicate_policy=flag_keep` 时保留。缺失值采用逐分析完整案例口径，高缺失仍报告有效样本量与选择偏倚，不因固定比例阈值直接停止分析。
 
 ### 3.3 只调统计函数
 ```python

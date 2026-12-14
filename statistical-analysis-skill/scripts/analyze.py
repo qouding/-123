@@ -197,7 +197,7 @@ def run_compare(df, outcome_cols, group_col, design):
     results = []
     groups = sorted(df[group_col].dropna().unique())
     for col in outcome_cols:
-        if design == "paired":
+        if design in ("paired", "repeated", "repeated_measures"):
             results.append({"outcome": col, "skipped": True,
                             "note": "paired analysis requires an explicit subject/pair identifier and is not auto-run"})
             continue
@@ -457,7 +457,7 @@ def empty_result(case_id=None):
                         "method": None, "rows_removed": None, "justification": None},
             "outliers": {"method": "iqr+mad", "detected": {}, "action": "flag_keep", "justification": None},
             "duplicates": {"exact": None, "near": None, "removed": 0,
-                           "action": "flag_keep", "justification": None},
+                           "action": "drop_exact_duplicates", "justification": None},
             "n_rows_final": None,
         },
         "descriptive": {"continuous": {}, "categorical": {}},
@@ -725,29 +725,29 @@ def main(argv=None):
             raise ValueError("no numeric outcome columns specified or detected")
 
         duplicates_exact = int(df.duplicated().sum())
-        duplicate_policy = cfg.get("duplicate_policy", "flag_keep")
-        if duplicate_policy == "drop_confirmed_records":
+        duplicate_policy = cfg.get("duplicate_policy")
+        repeated_design = (design in ("paired", "repeated", "repeated_measures")
+                           or bool(cfg.get("pair_id") or cfg.get("subject_id") or cfg.get("repeated_measures")))
+        if duplicate_policy in ("drop_exact_duplicates", "drop_confirmed_records") or (
+                duplicate_policy is None and not repeated_design):
             df_clean = df.drop_duplicates().copy()
             duplicates_removed = duplicates_exact
-            duplicate_action = "drop_confirmed_records"
-            duplicate_justification = cfg.get("duplicate_justification") or "explicitly authorized by case configuration"
+            duplicate_action = "drop_exact_duplicates"
+            duplicate_justification = (cfg.get("duplicate_justification") or
+                                       "independent-record task: exact full-row duplicate entries removed; original count and input hash retained")
+            if duplicates_exact and duplicate_policy is None:
+                warnings.append("exact duplicate rows removed under the independent-record assumption; verify against the data dictionary")
         else:
             df_clean = df.copy()
             duplicates_removed = 0
             duplicate_action = "flag_keep"
-            duplicate_justification = ("exact duplicate rows are retained because identical measurements can be distinct "
-                                       "observations without a stable record identifier")
+            duplicate_justification = ("repeated/paired design or explicit flag_keep: identical measurements are retained as potentially distinct observations")
         missing = SL.summarize_missing(df_clean)
         missing.update({"method": "per_analysis_complete_case", "rows_removed": 0,
                         "justification": "no global row deletion; each statistic uses non-missing values for its variables"})
         for col, count in missing["per_column"].items():
             if count / len(df_clean) > 0.20:
-                warnings.append(f"missing proportion >20% in {col}; interpret estimates cautiously")
-        high_missing_outcomes = [c for c in outcome_cols
-                                 if missing["per_column"].get(c, 0) / len(df_clean) > 0.20]
-        if high_missing_outcomes and task != "describe":
-            issues.append(f"automatic inference skipped because outcome missingness exceeds 20%: {high_missing_outcomes}")
-            task = "describe"
+                warnings.append(f"missing proportion >20% in {col}; complete-case estimates may have selection bias; report effective n")
 
         detected_outliers = {}
         for col in outcome_cols:

@@ -78,9 +78,9 @@ def main():
     check("status is ok for complete analysis", result["status"] == "ok")
 
     check("n_rows_raw == 61", result["input"]["n_rows_raw"] == 61)
-    check("duplicate flagged but retained", result["cleaning"]["duplicates"]["exact"] == 1
-          and result["cleaning"]["duplicates"]["removed"] == 0)
-    check("n_rows_final == 61", result["cleaning"]["n_rows_final"] == 61)
+    check("duplicate removed for independent records", result["cleaning"]["duplicates"]["exact"] == 1
+          and result["cleaning"]["duplicates"]["removed"] == 1)
+    check("n_rows_final == 60", result["cleaning"]["n_rows_final"] == 60)
     check("missing detected", result["cleaning"]["missing"]["per_column"]["outcome"] == 1)
     check("missing policy documented", result["cleaning"]["missing"]["method"] == "per_analysis_complete_case")
     outliers = result["cleaning"]["outliers"]["detected"]["outcome"]
@@ -104,13 +104,13 @@ def main():
     check("null required field yields honest partial", contract_result["status"] == "partial"
           and any("required_but_unavailable" in x for x in contract_result["uncertainty"]))
 
-    drop_cfg = dict(cfg, duplicate_policy="drop_confirmed_records",
-                    duplicate_justification="synthetic test explicitly marks this row as a duplicate record")
-    proc, drop_out = run_case(tmp, "drop", drop_cfg)
-    dropped = json.loads((drop_out / "result.json").read_text(encoding="utf-8"))
-    check("explicit authorized dedup removes one row", proc.returncode == 0
-          and dropped["cleaning"]["n_rows_final"] == 60
-          and dropped["cleaning"]["duplicates"]["removed"] == 1)
+    keep_cfg = dict(cfg, duplicate_policy="flag_keep",
+                    duplicate_justification="synthetic test explicitly marks equal rows as legitimate observations")
+    proc, keep_out = run_case(tmp, "keep", keep_cfg)
+    kept = json.loads((keep_out / "result.json").read_text(encoding="utf-8"))
+    check("explicit flag_keep retains one duplicate", proc.returncode == 0
+          and kept["cleaning"]["n_rows_final"] == 61
+          and kept["cleaning"]["duplicates"]["removed"] == 0)
 
     rng = np.random.default_rng(7)
     n = 20
@@ -161,6 +161,7 @@ def main():
     paired_result = json.loads((paired_out / "result.json").read_text(encoding="utf-8"))
     check("paired design without pair ID is partial", paired_result["status"] == "partial")
     check("paired design does not misuse independent posthoc", paired_result["inference"]["comparisons"] == [])
+    check("paired design retains repeated observations", paired_result["cleaning"]["n_rows_final"] == 61)
 
     high_missing = df.copy()
     high_missing.loc[:18, "outcome"] = np.nan
@@ -169,8 +170,9 @@ def main():
     high_cfg = dict(cfg, data=str(high_path))
     proc, high_out = run_case(tmp, "high_missing", high_cfg)
     high_result = json.loads((high_out / "result.json").read_text(encoding="utf-8"))
-    check("high missing outcome skips inference", high_result["status"] == "partial"
-          and high_result["inference"]["p_value"] is None)
+    check("high missing outcome still completes inference", high_result["status"] == "ok"
+          and high_result["inference"]["p_value"] is not None)
+    check("high missing selection-bias caveat recorded", any("selection bias" in x for x in high_result["uncertainty"]))
 
     proc, fail_out = run_case(tmp, "failure", {"case_id": "failure", "data": str(tmp / "absent.csv"),
                                                "result_schema": ["case_id", "custom_required_on_failure"]})

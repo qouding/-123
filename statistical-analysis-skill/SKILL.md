@@ -25,7 +25,7 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
    ```
    python /skills/weekly-skill/scripts/analyze.py --config case_config.json --out /app/output --seed 0
    ```
-   `scripts/analyze.py` 会：加载 SQLite/CSV → 建数据字典 → 识别并报告缺失/异常/重复 → 描述统计 → 正态性/方差齐性检验 → 选检验 → 推断 + 三组及以上 Holm 两两比较 → 效应量 + 95% CI → 出图 → 写 `result.json`、`report.md`、`run.log` 与代码副本。默认**保留并标记**完全重复行，只有配置明确授权 `duplicate_policy=drop_confirmed_records` 时才去重。脚本安装在 `/skills/weekly-skill/scripts/`；若该路径不可用，先定位本 Skill 的实际安装目录后运行其 `scripts/analyze.py`。
+   `scripts/analyze.py` 会：加载 SQLite/CSV → 建数据字典 → 识别并报告缺失/异常/重复 → 描述统计 → 正态性/方差齐性检验 → 选检验 → 推断 + 三组及以上 Holm 两两比较 → 效应量 + 95% CI → 出图 → 写 `result.json`、`report.md`、`run.log` 与代码副本。独立记录任务默认删除完全重复行并报告删除数；配对/重复测量或显式 `duplicate_policy=flag_keep` 时保留。高缺失变量仍按可用样本完成分析，但必须报告有效样本量与选择偏倚，样本不足时才标 `partial`。脚本安装在 `/skills/weekly-skill/scripts/`；若该路径不可用，先定位本 Skill 的实际安装目录后运行其 `scripts/analyze.py`。
 3. 打开 `/app/output/result.json`，逐键核对 `output_contract`：脚本**会自动回显契约键名**（缺失的填 `null`）。契约里要求但脚本没算的字段，用脚本已算出的中间量补上；仍无法计算的填 `null` 并在 `uncertainty` 说明。
 4. 逐条核对硬规则 3/4/5 已在结果中体现；缺什么就补什么。
 5. 确认 `case_id`、`status`（ok/partial/failed）正确，图表/清洗表/脚本/日志都在 `/app/output/`，`figures`/`code.scripts` 给相对路径。
@@ -97,7 +97,7 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 - **处理（按优先级）**：
   1. 若变量是关键结局且缺失比例低（<5%）：成对删除或完整案例分析，明确报告删除行数；
   2. 中等缺失（5%–20%）：说明选择（均值/中位数插补、多重插补、或保留缺失并报告），给出理由，绝不把缺失当 0；
-  3. 高缺失（>20%）：不插补下结论，报告「该变量证据不足」，改用可用变量或要求人工确认。
+  3. 高缺失（>20%）：报告各分析有效样本量、缺失机制假设和选择偏倚；样本量满足方法要求时仍完成完整案例推断，不只凭缺失比例停止分析。若有效样本不足或正式合同字段无法填写，标 `partial` 并请求人工确认；不得把缺失当 0 或无声插补。
 - **禁止**：静默用 0 填充；整行删除而不报告删了多少、影响哪些变量。
 - 记录到 `cleaning.missing`：`per_column`、`method`、`rows_removed`、`justification`。
 
@@ -109,8 +109,8 @@ description: 科研数据的清洗、描述统计、推断统计、效应量、�
 
 ### 4.3 重复记录
 - **识别**：先确定主键（如样本 ID）。`DataFrame.duplicated()` 查完全重复行；对 ID 相同但值不同的记录，检查是否为重复测量、重复录入或应合并的多行。
-- **处理**：默认只标记、保留；没有完全重复且**有稳定记录 ID 或外部规则确认其为重复录入**时才去重，并报告删除行数与依据；无 ID 的相同测量值可能来自不同个体，不得直接删除。
-- **禁止**：把已确认的重复录入保留而虚增样本量；把合法重复测量误当重复记录删除。
+- **处理**：独立横断面任务默认删除完全重复行，并报告删除行数、原始输入哈希及「独立记录」假设；配对/重复测量或配置显式 `duplicate_policy=flag_keep` 时保留。任务说明另有规定时以任务说明为准。
+- **禁止**：确认重复的独立录入仍保留而虚增样本量；把配对或重复测量误当重复录入删除。
 - 记录到 `cleaning.duplicates`：`exact`、`near`、`removed`、`justification`。
 
 ### 4.4 统计假设
