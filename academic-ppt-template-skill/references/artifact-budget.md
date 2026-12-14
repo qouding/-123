@@ -33,10 +33,10 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
 |---|---|---|
 | 0–40 s | 原 `output_contract`、真实 `case_id`、全局 deadline；早期 `partial result.json`；输入与模板/起始稿哈希；requirements 初稿；工具可用性记录。 | 保留清点错误及缺失项，停止无依据构建，按缺口收敛为 partial。 |
 | 40–280 s | 阅读原始材料；翻阅源/目标 PPTX 结构及必要 PNG；冻结页数、时长、notes、目标路径/SHA-256；候选 claims 和逐页来源。 | 不继续无止境搜集；删除无证据内容或把具体未解决 claim 标为 partial。 |
-| 280–410 s | 当前案例 `deck_spec.json`；每页时长/备注；每条 claim 的 quote 与 `semantic_review`；原生 visual 逐项来源复核；跨模板每对象 `source_review`。 | 不把 pending attestation 改成 reviewed；先在预算内修复来源或交付 partial。 |
+| 280–410 s | 读完问题、方法及结果位置后尽早形成完整的当前案例 `deck_spec.json` 和待改进草稿，而非只见局部页就反复重建对象。每页时长/备注、每条 claim 的 quote 与 `semantic_review`、每点/行数据证据、跨模板每对象 `source_review` 分批集中完成。 | 不把 pending attestation 改成 reviewed；不得为填满页面编造研究。来源不足的具体 claim/object 保持 partial，其余真实可编辑产物继续保留。 |
 | 410–620 s | `presentation.pptx`、build/evidence map、audit、evidence verification；必要的少量修复重跑。 | 同一方法最多两次失败后换方案/停止；保留最后可读 PPTX 与报告，preliminary 内容仍为 partial。 |
 | 620–700 s | 当前 PPTX 的真实 PDF、每页 PNG、render report，并初始化 `review/slide_reviews.json`。 | 导出失败时保存日志，不假造预览；交付可编辑 partial。 |
-| 700–840 s | Agent 实际打开每张 PNG 和必要原图；逐页 observations/六检查、warning dispositions；补齐原合同字段；review validation。 | 任何 pending、false check、issues 或 residual limitation 都保持 partial，禁止最后几秒批量填 true。 |
+| 700–840 s | Agent 实际查看整册联系表，逐页形成具体判断，并打开密集、图表/表格、有 warning 或缩略图不足以确定可读性的页；逐页 observations/六检查、warning dispositions；补齐原合同字段；review validation。 | 任何 pending、false check、issues 或 residual limitation 都保持 partial，禁止最后几秒批量填 true。联系表不能替代必要的高清图精读。 |
 | 840–880 s | 最终 `check_result.py`、`result_validation.json`、实际产物路径和复跑命令/变化记录。 | 最终校验失败立即恢复/保持 partial；不新增装饰性改动。 |
 | 880–900 s | 平台/调用余量，只读核对已保存结果。 | 停止运行新构建或渲染。 |
 
@@ -72,7 +72,11 @@ python "$SKILL_DIR/scripts/run_pipeline.py" \
 
 ### 继续/重跑完整机械流程
 
-再次不带 `--resume-after-review` 调用相同命令时，若 result 和 run state 已存在，会保留既有 partial 并记录 resume；已有 input inventory 不重复执行，但 build/audit/evidence/render/review init 会按当前命令重新运行。适用于 spec、PPTX 或报告需要更新的情况。新 PPTX 必须重新审计、证据核验、渲染和逐页看图。
+再次不带 `--resume-after-review` 调用相同命令时，先计算 case、spec、requirements、目标/起始稿、每个输入文件和全部运行脚本的 SHA-256 指纹。若 `/app/work/mechanical_cache.json` 仍与当前指纹及现有 PPTX、PDF、证据和各独立报告完全一致，控制器跳过 inventory/build/audit/evidence/render，保留已有 visual manifest 的内容，仅等待真实复核和终审。这样避免修复合同字段或恢复检查时浪费一次整册重建，但不会把 semantic/visual review 当成已完成。
+
+输入、科学内容、模板、要求或任一运行脚本变化，机械缓存就失效，必须重新 build/audit/evidence/render 并以新的 PPTX/PDF/PNG 复核。指定 `--no-reuse` 可强制此机械重跑，不跳过看图。已完成的成功结果不会被另一次 full 调用覆盖；新版本改用独立 output/work 目录。
+
+缓存复用只节省机械重跑。已有 review manifest 不是自动正确，逐页记录仍需与当前哈希和 Agent 的真实阅图相符。相同 PNG SHA-256 可以支持此前实际阅图的重复观察，但须在记录中明确同像素关系并绑定本轮 PPTX/PDF，像素改变则重新打开高清页检查。
 
 ### 只恢复视觉复核后的最终门禁
 

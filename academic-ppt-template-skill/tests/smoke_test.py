@@ -127,6 +127,31 @@ def evidence(claim_id: str, claim: str = "Synthetic measurement is 42.0 units.")
     return [{"claim_id": claim_id, "claim": claim, "source_file": "synthetic_note.pdf", "page": 1, "quote": "Synthetic measurement: 42.0 units at condition 2.", "support_type": "synthetic_direct", "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": True}}]
 
 
+def native_datum(point_index: int, value: float) -> dict[str, Any]:
+    return {
+        "series_index": 0,
+        "point_index": point_index,
+        "value": value,
+        "support_type": "direct",
+        "source_file": "synthetic_note.pdf",
+        "page": 1,
+        "quote": "The change from 40.0 to 42.0 units is 2.0 units.",
+        "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": True},
+    }
+
+
+def native_table_row() -> dict[str, Any]:
+    return {
+        "row_index": 0,
+        "values": ["Measurement", "42.0 units"],
+        "support_type": "direct",
+        "source_file": "synthetic_note.pdf",
+        "page": 1,
+        "quote": "Synthetic measurement: 42.0 units at condition 2.",
+        "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": True},
+    }
+
+
 def source_review(source_slide: Any, body_claim: str) -> dict[str, Any]:
     objects = []
     for shape in source_slide.shapes:
@@ -285,7 +310,7 @@ def main() -> int:
         reviewed_native = {"reviewed": True, "reviewer": "agent", "source_supported": True}
         native_spec = {
             "case_id": case["case_id"], "slide_count": 1,
-            "slides": [{"layout": "Title and Content", "layout_mode": "two_figures", "title": "Editable native table and chart", "bullets": [{"text": "Synthetic measurement is 42.0 units.", "claim_ids": ["V1"]}], "tables": [{"columns": ["Quantity", "Value"], "rows": [["Measurement", "42.0 units"]], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native}], "charts": [{"chart_type": "line", "categories": ["0", "2"], "series": [{"name": "Synthetic units", "values": [40.0, 42.0]}], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native}], "mapped_existing_text": ["Quantity", "Value", "Measurement", "42.0 units"], "notes": "Inspect both native visuals.", "evidence": evidence("V1")}]
+            "slides": [{"layout": "Title and Content", "layout_mode": "two_figures", "title": "Editable native table and chart", "bullets": [{"text": "Synthetic measurement is 42.0 units.", "claim_ids": ["V1"]}], "tables": [{"columns": ["Quantity", "Value"], "rows": [["Measurement", "42.0 units"]], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native, "data_points": [native_table_row()]}], "charts": [{"chart_type": "line", "categories": ["0", "2"], "series": [{"name": "Synthetic units", "values": [40.0, 42.0]}], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native, "data_points": [native_datum(0, 40.0), native_datum(1, 42.0)]}], "mapped_existing_text": ["Quantity", "Value", "Measurement", "42.0 units"], "notes": "Inspect both native visuals.", "evidence": evidence("V1")}]
         }
         write_json(work / "native_visual_spec.json", native_spec)
         run_case(records, "editable native table and chart build", "build_deck", ["--spec", work / "native_visual_spec.json", "--template", input_dir / "template.pptx", "--output", work / "native_visuals.pptx", "--report-dir", work / "native_visual_build"])
@@ -293,10 +318,31 @@ def main() -> int:
         assert any(getattr(shape, "has_table", False) for slide in native_prs.slides for shape in slide.shapes)
         assert any(getattr(shape, "has_chart", False) for slide in native_prs.slides for shape in slide.shapes)
         run_case(records, "native visuals require and accept explicit source review", "verify_evidence", ["--evidence", work / "native_visual_build" / "evidence_map.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "native_visual_build" / "evidence_verification.json"])
+        native_verification = json.loads((work / "native_visual_build" / "evidence_verification.json").read_text(encoding="utf-8"))
+        assert native_verification["summary"]["native_chart_data_points"] == 2
+        assert native_verification["summary"]["native_table_data_rows"] == 1
+        missing_table_row = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
+        next(item for item in missing_table_row["slides"][0]["figures"] if item.get("kind") == "table")["data_points"] = []
+        write_json(work / "missing_table_row_source.json", missing_table_row)
+        run_case(records, "native table row cannot rely on whole-table source review", "verify_evidence", ["--evidence", work / "missing_table_row_source.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "missing_table_row_source_verification.json"], expected=2)
         unregistered_native = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
         unregistered_native["slides"][0]["figures"] = [figure for figure in unregistered_native["slides"][0]["figures"] if figure.get("kind") != "chart"]
         write_json(work / "unregistered_native_evidence.json", unregistered_native)
         run_case(records, "one review cannot cover an unregistered extra native object", "verify_evidence", ["--evidence", work / "unregistered_native_evidence.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "unregistered_native_verification.json"], expected=2)
+        wrong_point = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
+        wrong_chart = next(item for item in wrong_point["slides"][0]["figures"] if item.get("kind") == "chart")
+        wrong_chart["data_points"][1]["value"] = 41.9
+        write_json(work / "wrong_chart_datum.json", wrong_point)
+        run_case(records, "actual PPTX chart value and direct source value are both enforced", "verify_evidence", ["--evidence", work / "wrong_chart_datum.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "wrong_chart_datum_verification.json"], expected=2)
+        unreviewed_point = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
+        next(item for item in unreviewed_point["slides"][0]["figures"] if item.get("kind") == "chart")["data_points"][0].pop("semantic_review")
+        write_json(work / "unreviewed_chart_datum.json", unreviewed_point)
+        unreviewed_result = run_case(records, "unreviewed chart datum cannot produce evidence pass", "verify_evidence", ["--evidence", work / "unreviewed_chart_datum.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "unreviewed_chart_verification.json"])
+        assert json.loads(unreviewed_result.stdout)["status"] == "review"
+        computed_point = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
+        computed_point["slides"][0]["figures"][1]["data_points"][1].update({"support_type": "computed", "derivation_note": "Computed as 40.0 + 2.0 units from the source endpoints/change; not claimed as a separately reported measurement."})
+        write_json(work / "computed_chart_datum.json", computed_point)
+        run_case(records, "computed value requires explicit derivation without fake literal requirement", "verify_evidence", ["--evidence", work / "computed_chart_datum.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "computed_chart_verification.json"])
 
         distorted = Presentation(output / "presentation.pptx")
         picture = next(shape for slide in distorted.slides for shape in slide.shapes if shape.shape_type == 13)

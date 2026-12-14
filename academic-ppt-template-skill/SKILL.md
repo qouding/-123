@@ -24,6 +24,8 @@ Read these as the task requires:
 
 Set `SKILL_DIR=/skills/weekly-skill`, or the actual installed absolute path. Dependencies are Python 3, `python-pptx`, Pillow, LibreOffice and Poppler; record only observed versions/availability.
 
+Plan the request budget explicitly: approximately 4 requests for setup, 24 for source analysis, 14 for the complete specification and evidence, 6 for mechanical execution/repair, 6 for visual review, and 2 for final reporting, leaving 8 of the 64 available for unexpected repair. This is a planning allocation, not an automatically available request counter; never fabricate a `request_count`. Batch related source reads/spec edits and avoid repeatedly examining unchanged pages. If the plan no longer fits, stop added decoration and preserve the last honest partial rather than reducing visual or source review to a formality.
+
 ## 1. Establish one deadline and write partial before scientific work
 
 The platform limit is 900 seconds and 64 model requests. Fix one absolute deadline near the beginning and reuse it for prepare, full pipeline and resume; do not restart 780 seconds on each invocation. Reserve at least 120–180 seconds for real image review and final validation.
@@ -73,9 +75,11 @@ Create `/app/work/deck_spec.json` following `build-spec.md`, with:
 - new page `layout`, or `source_slide` for in-place source editing;
 - title, concise bullets with unique `claim_ids`, optional takeaway, notes, duration and uncertainties;
 - independent sourced images using real `figures[].path`, `fit=contain` unless an intentional crop is reviewed;
-- native `tables[]` and `charts[]` when editable business data is available; provide source and per-object `native_visual_review` only after every cell/category/series/value has been checked;
+- native `tables[]` and `charts[]` when editable business data is available; register each actual chart numeric point and each table data row in `data_points`, with the source-page quote and real Agent review described in `evidence-spec.md`; provide per-object `native_visual_review` separately after checking object structure, units and labels;
 - `mapped_existing_text` for retained/rebuilt body/table text not already covered by bullets/takeaway;
 - every evidence item's `claim_id`, claim, input-relative source, positive page, actual quote, optional actual source SHA-256, and exact Agent semantic review record.
+
+Once the research question, method framework and result locations are established, create a complete deck specification early. A first draft must still use only already verified source excerpts/objects or explicitly marked unresolved limitations; do not invent placeholder research to fill pages. Run its mechanical pipeline once, reserve later passes for consolidated scientific/story refinement and correction rather than repeatedly rebuilding one object at a time. A complete-looking PPTX with pending claims or unfinished scientific review remains `partial`.
 
 For in-place `replace_content`, remember that it removes unretained page objects; it does **not** semantically migrate old content. Retain only reviewed IDs and map all remaining scientific content. Unspecified source pages retained by default still need review; never prune just to hide errors.
 
@@ -131,11 +135,13 @@ For in-place adaptation replace `--template` with `--starting-deck /input/actual
 
 The controller runs inventory if needed → build/migrate → audit with template/requirements → evidence verification → real PDF/PNG rendering → visual-review initialization. A normal full-run finish prints and preserves **`partial`** with next-step instructions. A returned zero at this stage is not final success.
 
+The controller saves `work/mechanical_cache.json`. Repeating the unchanged full command can reuse a mechanically valid complete PPTX/PDF/PNG set without rebuilding. Its fingerprint binds case, spec, requirements, target/starting deck, every input file and every runtime Python script; the caches and all current artifact hashes must also agree. It still requires actual visual review and final validation, and does not clear existing observations. Any content/script change invalidates reuse and rebuilds the deck. `--no-reuse` forces a fresh mechanical run for a partial workflow, never a visual-review bypass. Full invocations preserve an already completed success; use distinct output/work directories for a new case version.
+
 If running tools manually instead, use the exact commands in `build-spec.md`/`cross-template-migration.md`, then `render_deck.py`, `review_slides.py`, and `check_result.py`. Never claim PDF/PNG or template inheritance without the actual files/reports.
 
 ## 6. Actually inspect every current slide PNG
 
-Open `/app/output/rendered/contact_sheet.png` for deck consistency and every individual `rendered/slides/slide-*.png`, especially dense pages. `/app/output/review/slide_reviews.json` starts pending. For each actual page fill:
+Open `/app/output/rendered/contact_sheet.png` first for whole-deck consistency, then open dense, figure/table-heavy, warning-bearing or otherwise illegible/contact-ambiguous pages at full resolution. Retain a unique, truthful visual judgment for **every** current page; a contact-sheet overview alone does not justify a blanket font/readability claim. If the sheet is insufficient for a page, open its `rendered/slides/slide-*.png` rather than guessing. An already Agent-viewed detailed PNG may support the same observation again only when the current page has the identical PNG SHA-256; record this relationship explicitly and still bind the review to the current PPTX/PDF. Changed pixels require another inspection. `/app/output/review/slide_reviews.json` starts pending. For each actual page fill:
 
 - `status=reviewed`, `reviewer=agent`, real `reviewed_utc`; retain the current PNG path/hash;
 - all six booleans: `no_clipping`, `no_unintended_overlap`, `text_legible`, `figures_legible`, `fonts_verified`, `target_appearance_verified`;
@@ -160,7 +166,7 @@ This validates review then runs `check_result.py`; any final error restores `par
 1. Original output contract and case ID pass, actual PPTX exists, recognized artifact paths exist inside output root, no output symlinks/secrets.
 2. Build `success`; audit `pass/review` with independent case requirements and target-template checks performed; render `rendered/rendered_with_warnings` with actual PDF and matching PNG count.
 3. Build/audit/render/evidence/review hashes all target the current PPTX.
-4. Evidence report is `pass` and accepted: no pending semantic/native review, source/PDF page/quote/hash/figure association/body registration failures.
+4. Evidence report is `pass` and accepted: no pending claim or per-native-object/data review; every chart series point is bound to its actual cached PPTX value and source quote, and every table data row agrees with actual cells and its source/review record. Source/page/hash/figure association/body registration must also pass.
 5. Review report is `pass` and accepted: every current PNG truly reviewed, no residual limitation or unacknowledged issue, all warnings dispositioned.
 6. Cross-template runs additionally have migration report `success` and builder return code 0, with no unresolved required source objects/equivalents.
 7. Final `result_validation.json` has no errors and check_result returns 0. Review any generic warning honestly; if completeness cannot be proven, retain partial.

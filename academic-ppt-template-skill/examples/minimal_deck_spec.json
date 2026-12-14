@@ -41,6 +41,17 @@
             "page": 1,
             "section": "Synthetic example"
           },
+          "data_points": [
+            {
+              "row_index": 0,
+              "values": ["Synthetic measurement", "42.0 units"],
+              "support_type": "direct",
+              "source_file": "synthetic-note.md",
+              "page": 1,
+              "quote": "Synthetic measurement | 42.0 units",
+              "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+            }
+          ],
           "native_visual_review": {
             "reviewed": true,
             "reviewer": "agent",
@@ -66,6 +77,28 @@
             "page": 1,
             "section": "Synthetic example"
           },
+          "data_points": [
+            {
+              "series_index": 0,
+              "point_index": 0,
+              "value": 40.0,
+              "support_type": "direct",
+              "source_file": "synthetic-note.md",
+              "page": 1,
+              "quote": "Synthetic A = 40.0 units; Synthetic B = 42.0 units.",
+              "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+            },
+            {
+              "series_index": 0,
+              "point_index": 1,
+              "value": 42.0,
+              "support_type": "direct",
+              "source_file": "synthetic-note.md",
+              "page": 1,
+              "quote": "Synthetic A = 40.0 units; Synthetic B = 42.0 units.",
+              "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+            }
+          ],
           "native_visual_review": {
             "reviewed": true,
             "reviewer": "agent",

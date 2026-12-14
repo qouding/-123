@@ -29,7 +29,8 @@ P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL = "http://schemas.openxmlformats.org/package/2006/relationships"
-NS = {"p": P, "a": A, "r": R}
+CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+NS = {"p": P, "a": A, "r": R, "c": CHART}
 TITLE_PLACEHOLDERS = {"title", "ctrTitle", "vertTitle"}
 NON_BODY_PLACEHOLDERS = TITLE_PLACEHOLDERS | {"subTitle", "ftr", "sldNum", "dt"}
 EXCLUDED_NAME_PREFIXES = (
@@ -42,6 +43,7 @@ EXCLUDED_NAME_PREFIXES = (
     "SourceNote-",
 )
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+NUMBER_RE = re.compile(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:[Ee][-+]?\d+)?")
 
 
 def utc_now() -> str:
@@ -64,6 +66,21 @@ def is_integer(value: Any) -> bool:
 def is_number(value: Any) -> bool:
     """Return true for finite JSON numbers, excluding booleans."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def numeric_values(value: Any) -> list[float]:
+    """Extract finite Arabic/scientific-notation numbers from a source quote."""
+    if not isinstance(value, str):
+        return []
+    numbers = []
+    for token in NUMBER_RE.findall(unicodedata.normalize("NFKC", value)):
+        try:
+            parsed = float(token.replace(",", ""))
+        except ValueError:
+            continue
+        if math.isfinite(parsed):
+            numbers.append(parsed)
+    return numbers
 
 
 def sha256_file(path: Path) -> str:
@@ -250,6 +267,27 @@ class PresentationPackage:
             if placeholder in TITLE_PLACEHOLDERS or name.startswith("Title-"):
                 title_candidates.append((0 if placeholder in TITLE_PLACEHOLDERS else 1, text))
 
+        def read_chart_data(chart_part: str) -> dict[str, Any]:
+            """Read actual cached chart series values, not the spec's claimed values."""
+            chart_root = ET.fromstring(archive.read(chart_part))
+            series = []
+            for series_index, series_node in enumerate(chart_root.findall(".//c:ser", NS)):
+                name_node = series_node.find("c:tx//c:v", NS)
+                categories = []
+                category_parent = series_node.find("c:cat", NS)
+                if category_parent is not None:
+                    for point in category_parent.findall(".//c:pt", NS):
+                        value_node = point.find("c:v", NS)
+                        categories.append({"index": int(point.get("idx", "0")), "label": value_node.text or "" if value_node is not None else ""})
+                values = []
+                value_parent = series_node.find("c:val", NS)
+                if value_parent is not None:
+                    for point in value_parent.findall(".//c:pt", NS):
+                        value_node = point.find("c:v", NS)
+                        values.append({"index": int(point.get("idx", "0")), "raw": value_node.text or "" if value_node is not None else ""})
+                series.append({"series_index": series_index, "name": name_node.text or "" if name_node is not None else "", "categories": categories, "values": values})
+            return {"chart_part": chart_part, "series": series}
+
         def walk(container: ET.Element, group_path: str = "") -> None:
             for child in list(container):
                 if child.tag == f"{{{P}}}sp":
@@ -267,9 +305,15 @@ class PresentationPackage:
                     graphic_data = child.find("a:graphic/a:graphicData", NS)
                     table = graphic_data.find("a:tbl", NS) if graphic_data is not None else None
                     if table is not None:
-                        native_visuals.append({"slide": number, "shape": full_name, "shape_id": shape_id, "kind": "table"})
+                        table_record = {"slide": number, "shape": full_name, "shape_id": shape_id, "kind": "table", "table_data": {"rows": []}}
+                        native_visuals.append(table_record)
+                        # Keep actual cell values structured for row-wise source
+                        # verification; also expose the same text to claim matching.
                         for row_index, row in enumerate(table.findall("a:tr", NS), start=1):
-                            for column_index, cell in enumerate(row.findall("a:tc", NS), start=1):
+                            cells = row.findall("a:tc", NS)
+                            actual_cells = ["\n".join(paragraph_text(p) for p in cell.findall("a:txBody/a:p", NS)) for cell in cells]
+                            table_record["table_data"]["rows"].append(actual_cells)
+                            for column_index, cell in enumerate(cells, start=1):
                                 for paragraph_index, paragraph in enumerate(cell.findall("a:txBody/a:p", NS), start=1):
                                     add_paragraph(
                                         paragraph,
@@ -281,7 +325,17 @@ class PresentationPackage:
                     elif graphic_data is not None:
                         uri = graphic_data.get("uri", "")
                         if uri.endswith("/chart"):
-                            native_visuals.append({"slide": number, "shape": full_name, "shape_id": shape_id, "kind": "chart"})
+                            record = {"slide": number, "shape": full_name, "shape_id": shape_id, "kind": "chart"}
+                            reference = graphic_data.find("c:chart", NS)
+                            rel_id = reference.get(f"{{{R}}}id", "") if reference is not None else ""
+                            relation = relationships.get(rel_id)
+                            try:
+                                if relation is None or relation["mode"] == "External":
+                                    raise ValueError("Chart relationship is absent or external")
+                                record["chart_data"] = read_chart_data(package_path(part, relation["target"]))
+                            except (KeyError, ValueError, ET.ParseError, OSError) as exc:
+                                record["chart_data_error"] = f"Cannot read cached chart values: {exc}"
+                            native_visuals.append(record)
                         else:
                             complex_objects.append(
                                 {
@@ -533,6 +587,7 @@ class EvidenceVerifier:
         self.source_checks: list[dict[str, Any]] = []
         self.figure_checks: list[dict[str, Any]] = []
         self.body_checks: list[dict[str, Any]] = []
+        self.data_point_checks: list[dict[str, Any]] = []
         self.deck_sha_error = False
 
     def run(self) -> dict[str, Any]:
@@ -978,6 +1033,248 @@ class EvidenceVerifier:
         self.text_cache[path] = record
         return record
 
+    def _check_chart_data_points(self, number: int, index: int, figure: dict[str, Any], actual: dict[str, Any]) -> None:
+        context: dict[str, Any] = {"slide": number, "figure_index": index, "shape_id": actual.get("shape_id")}
+        chart_data = actual.get("chart_data")
+        if not isinstance(chart_data, dict) or not isinstance(chart_data.get("series"), list):
+            self.report.error("native_chart_cache_unavailable", "Actual PPTX chart series/cache values cannot be verified", chart_data_error=actual.get("chart_data_error"), **context)
+            return
+        actual_points: dict[tuple[int, int], float] = {}
+        for series in chart_data["series"]:
+            series_index = series.get("series_index")
+            values = series.get("values", [])
+            if not values:
+                self.report.error("native_chart_empty_series", "Series contains no cached numeric points for verification", series_index=series_index, **context)
+            for value_node in values:
+                if not is_integer(value_node.get("index")):
+                    self.report.error("native_chart_point_index", "Cached chart point has no valid numeric index", series_index=series_index, **context)
+                    continue
+                identity = (series_index, value_node["index"])
+                if identity in actual_points:
+                    self.report.error("native_chart_duplicate_actual_point", "Actual chart duplicates a series/point index", series_index=series_index, point_index=value_node["index"], **context)
+                    continue
+                try:
+                    actual_value = float(value_node.get("raw", ""))
+                    if not math.isfinite(actual_value):
+                        raise ValueError("Non-finite chart value")
+                    actual_points[identity] = actual_value
+                except (TypeError, ValueError):
+                    self.report.error("native_chart_value_not_numeric", "Actual cached chart point is not numeric", series_index=series_index, point_index=value_node["index"], raw=value_node.get("raw"), **context)
+        declared = figure.get("data_points")
+        if not isinstance(declared, list):
+            self.report.error("native_chart_data_points_type", "Chart data_points must be an array with one reviewed source record per actual series point", **context)
+            declared = []
+        declared_targets: dict[tuple[int, int], int] = {}
+        for point_index, datum in enumerate(declared):
+            identity = self._check_chart_datum(number, index, point_index, datum, actual_points, context)
+            if identity is None:
+                continue
+            if identity in declared_targets:
+                self.report.error("native_chart_duplicate_datum_declaration", "One source review is being reused for the same chart point rather than proving distinct coverage", series_index=identity[0], point_index=identity[1], **context)
+            declared_targets[identity] = point_index
+        for series_index, point_index in actual_points:
+            if (series_index, point_index) not in declared_targets:
+                self.report.error("native_chart_point_needs_source", "Actual numeric chart point lacks a matching reviewed data_point", series_index=series_index, point_index=point_index, **context)
+        for series_index, point_index in declared_targets:
+            if (series_index, point_index) not in actual_points:
+                self.report.error("native_chart_datum_target_missing", "Reviewed data_point has no matching actual cached value in this PPTX chart", series_index=series_index, point_index=point_index, **context)
+
+    def _check_chart_datum(
+        self,
+        number: int,
+        figure_index: int,
+        datum_index: int,
+        datum: Any,
+        actual_points: dict[tuple[int, int], float],
+        parent_context: dict[str, Any],
+    ) -> tuple[int, int] | None:
+        context = {**parent_context, "datum_index": datum_index}
+        record: dict[str, Any] = {**context, "review_complete": False, "source_supported_by_literal": None}
+        self.data_point_checks.append(record)
+        if not isinstance(datum, dict):
+            self.report.error("native_chart_datum_type", "Chart data point must be an object", **context)
+            record["error"] = "invalid datum type"
+            return None
+        series_index, point_index = datum.get("series_index"), datum.get("point_index")
+        if not is_integer(series_index) or series_index < 0 or not is_integer(point_index) or point_index < 0:
+            self.report.error("native_chart_datum_indexes", "series_index and point_index must be nonnegative integers", **context)
+            return None
+        context.update({"series_index": series_index, "point_index": point_index})
+        record.update({"series_index": series_index, "point_index": point_index})
+        expected = datum.get("value")
+        if not is_number(expected):
+            self.report.error("native_chart_datum_value", "Expected chart value must be a finite JSON number", **context)
+            expected = None
+        actual_value = actual_points.get((series_index, point_index))
+        if expected is not None and actual_value is not None:
+            matches = math.isclose(actual_value, expected, rel_tol=1e-9, abs_tol=1e-9)
+            record["actual_value"] = actual_value
+            record["declared_value"] = expected
+            record["actual_matches_declaration"] = matches
+            self.report.check("native_chart_actual_value", "pass" if matches else "fail", **context)
+            if not matches:
+                self.report.error("native_chart_value_mismatch", "Declared value differs from actual cached PPTX chart point", actual_value=actual_value, expected_value=expected, **context)
+        support_type = datum.get("support_type", "direct")
+        if support_type not in {"direct", "computed", "read_off"}:
+            self.report.error("native_chart_support_type", "support_type must be direct, computed or read_off", **context)
+            support_type = "direct"
+        record["support_type"] = support_type
+        if support_type != "direct" and not isinstance(datum.get("derivation_note"), str):
+            self.report.error("native_chart_derivation_required", "Computed/read-off values require a concrete derivation_note; don't present them as direct source literals", **context)
+        elif support_type != "direct" and not datum.get("derivation_note", "").strip():
+            self.report.error("native_chart_derivation_empty", "Computed/read-off derivation_note cannot be empty", **context)
+        quote = datum.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            self.report.error("native_chart_source_quote_required", "Each numeric point needs a nonempty source quote", **context)
+        source_path = self.sources.resolve(datum.get("source_file"), context)
+        source_record = self.sources.inspect(source_path, datum.get("source_sha256"), context) if source_path else None
+        source_check = {**context, "source_file": datum.get("source_file"), "page": datum.get("page"), "quote_status": "not_checked"}
+        if not is_integer(datum.get("page")) or datum["page"] < 1:
+            self.report.error("native_chart_source_page", "Each numeric point requires a positive source page", **context)
+        human_valid, human_record = self._human_review(datum.get("human_visual_source_review"), context)
+        if source_path and source_record and is_integer(datum.get("page")) and datum["page"] > 0:
+            if source_path.suffix.lower() == ".pdf":
+                metadata = self._pdf_info(source_path, context)
+                if isinstance(metadata.get("pages"), int) and datum["page"] > metadata["pages"]:
+                    self.report.error("native_chart_pdf_page_out_of_range", "Chart datum source page is outside the actual PDF", source_file=source_record["relative_path"], pdf_pages=metadata["pages"], **context)
+                extraction = self._pdf_text(source_path, datum["page"], context)
+            else:
+                extraction = self._non_pdf_text(source_path, context)
+            source_check["extraction"] = {key: value for key, value in extraction.items() if key != "text"}
+            self._match_quote(quote, extraction, human_valid, source_check, context)
+            if support_type == "direct" and isinstance(expected, (int, float)) and source_check.get("quote_status") in {"matched", "human_visual_waiver"}:
+                literal_supported = any(math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-9) for value in numeric_values(quote))
+                record["source_supported_by_literal"] = literal_supported
+                self.report.check("native_chart_source_literal", "pass" if literal_supported else "fail", **context)
+                if not literal_supported:
+                    self.report.error("native_chart_point_not_in_quote", "Direct chart value does not appear in its own registered source quote; use computed/read_off only with a concrete derivation_note", expected_value=expected, **context)
+        if human_record is not None:
+            source_check["human_visual_source_review"] = human_record
+        self.source_checks.append(source_check)
+        review = datum.get("semantic_review")
+        valid_review = isinstance(review, dict) and review.get("status") == "reviewed" and review.get("reviewer") == "agent" and review.get("claim_supported") is True
+        record["semantic_review"] = review if valid_review else {"status": "pending", "claim_supported": review.get("claim_supported") if isinstance(review, dict) else None}
+        record["review_complete"] = valid_review
+        self.report.check("native_chart_semantic_review", "pass" if valid_review else "pending", **context)
+        return series_index, point_index
+
+    def _check_table_data_rows(self, number: int, index: int, figure: dict[str, Any], actual: dict[str, Any]) -> None:
+        context: dict[str, Any] = {"slide": number, "figure_index": index, "shape_id": actual.get("shape_id")}
+        table_data = actual.get("table_data", {})
+        all_rows = table_data.get("rows") if isinstance(table_data, dict) else None
+        if not isinstance(all_rows, list) or not all_rows or not all(isinstance(row, list) for row in all_rows):
+            self.report.error("native_table_cells_unavailable", "Actual PPTX table cells are missing or unreadable", table_data_error=actual.get("table_data_error"), **context)
+            return
+        headers = figure.get("columns")
+        if not isinstance(headers, list) or not all(isinstance(value, str) for value in headers):
+            self.report.error("native_table_header_declaration", "A built native table must register its textual columns so the data rows cannot be misaligned", **context)
+            return
+        normalized_headers = [normalized_text(value).casefold() for value in headers]
+        normalized_actual_headers = [normalized_text(value).casefold() for value in all_rows[0]]
+        if normalized_headers != normalized_actual_headers:
+            self.report.error("native_table_header_mismatch", "Actual table header differs from registered columns; row-wise source alignment is unsafe", declared_columns=headers, actual_columns=all_rows[0], **context)
+        actual_rows = all_rows[1:]
+        if not actual_rows:
+            self.report.error("native_table_empty_data_rows", "Actual table has a header but no data rows to verify", **context)
+        declared = figure.get("data_points")
+        if not isinstance(declared, list):
+            self.report.error("native_table_data_rows_type", "Native table data_points must contain one source-supported record per data row (excluding the header)", **context)
+            declared = []
+        covered: set[int] = set()
+        for declaration_index, row in enumerate(declared):
+            row_index = self._check_table_data_row(number, index, declaration_index, row, actual_rows, context)
+            if row_index is None:
+                continue
+            if row_index in covered:
+                self.report.error("native_table_duplicate_row_review", "One table row has duplicate data_points declarations", row_index=row_index, **context)
+            covered.add(row_index)
+        for row_index in range(len(actual_rows)):
+            if row_index not in covered:
+                self.report.error("native_table_row_needs_source", "Actual table data row has no matching reviewed source declaration", row_index=row_index, **context)
+        for row_index in covered - set(range(len(actual_rows))):
+            self.report.error("native_table_row_target_missing", "Reviewed table row does not exist in the actual PPTX", row_index=row_index, **context)
+
+    def _check_table_data_row(
+        self,
+        number: int,
+        figure_index: int,
+        declaration_index: int,
+        row: Any,
+        actual_rows: list[list[str]],
+        parent_context: dict[str, Any],
+    ) -> int | None:
+        context = {**parent_context, "table_data_declaration_index": declaration_index}
+        record: dict[str, Any] = {**context, "kind": "native_table_data_row", "review_complete": False, "source_supported_by_literal": None}
+        self.data_point_checks.append(record)
+        if not isinstance(row, dict) or not is_integer(row.get("row_index")) or row.get("row_index") < 0:
+            self.report.error("native_table_row_index", "Each data row needs a nonnegative zero-based row_index, excluding the header", **context)
+            return None
+        row_index = row["row_index"]
+        context["row_index"] = row_index
+        record["row_index"] = row_index
+        values = row.get("values")
+        expected_values = [str(value) for value in values] if isinstance(values, list) and all(isinstance(value, str) or is_number(value) for value in values) else None
+        actual_values = actual_rows[row_index] if row_index < len(actual_rows) else []
+        normalized_expected = [normalized_text(value).casefold() for value in expected_values] if expected_values is not None else None
+        normalized_actual = [normalized_text(value).casefold() for value in actual_values]
+        if expected_values is None or not expected_values:
+            self.report.error("native_table_row_values", "Every table row needs a nonempty values array with text/finite numeric cells", row_index=row_index, **context)
+        elif normalized_expected != normalized_actual:
+            self.report.error("native_table_cells_mismatch", "Declared row values differ from actual table cells", row_index=row_index, declared_values=expected_values, actual_values=actual_values, **context)
+        record["declared_values"] = expected_values
+        record["actual_values"] = actual_values
+        record["actual_matches_declaration"] = normalized_expected == normalized_actual if normalized_expected is not None else False
+        support_type = row.get("support_type", "direct")
+        if support_type not in {"direct", "computed", "read_off"}:
+            self.report.error("native_table_support_type", "support_type must be direct, computed or read_off", **context)
+            support_type = "direct"
+        record["support_type"] = support_type
+        if support_type != "direct" and (not isinstance(row.get("derivation_note"), str) or not row.get("derivation_note", "").strip()):
+            self.report.error("native_table_derivation_required", "Computed/read-off table rows require a concrete derivation_note", **context)
+        quote = row.get("quote")
+        if not isinstance(quote, str) or not quote.strip():
+            self.report.error("native_table_source_quote_required", "Every table data row needs its own nonempty source quote", **context)
+        if not is_integer(row.get("page")) or row["page"] < 1:
+            self.report.error("native_table_source_page", "Each table row requires a positive source page", **context)
+        source_path = self.sources.resolve(row.get("source_file"), context)
+        source_record = self.sources.inspect(source_path, row.get("source_sha256"), context) if source_path else None
+        human_valid, human_record = self._human_review(row.get("human_visual_source_review"), context)
+        source_check = {**context, "source_file": row.get("source_file"), "page": row.get("page"), "quote_status": "not_checked"}
+        if source_path and source_record and is_integer(row.get("page")) and row["page"] > 0:
+            if source_path.suffix.lower() == ".pdf":
+                metadata = self._pdf_info(source_path, context)
+                if isinstance(metadata.get("pages"), int) and row["page"] > metadata["pages"]:
+                    self.report.error("native_table_pdf_page_out_of_range", "Table row source page is outside the actual PDF", source_file=source_record["relative_path"], pdf_pages=metadata["pages"], **context)
+                extraction = self._pdf_text(source_path, row["page"], context)
+            else:
+                extraction = self._non_pdf_text(source_path, context)
+            source_check["extraction"] = {key: value for key, value in extraction.items() if key != "text"}
+            self._match_quote(quote, extraction, human_valid, source_check, context)
+        if support_type == "direct" and expected_values and source_check.get("quote_status") in {"matched", "human_visual_waiver"}:
+            normalized_quote = normalized_text(quote).casefold()
+            quote_numbers = numeric_values(quote)
+            check_results = []
+            for column_index, value in enumerate(expected_values):
+                try:
+                    numeric_expected = float(value.replace(",", "").strip())
+                    supported = is_number(numeric_expected) and any(math.isclose(candidate, numeric_expected, rel_tol=1e-9, abs_tol=1e-9) for candidate in quote_numbers)
+                except ValueError:
+                    supported = normalized_text(value).casefold() in normalized_quote
+                check_results.append({"column": column_index, "value": value, "supported_by_quote": supported})
+                if not supported:
+                    self.report.error("native_table_value_not_in_quote", "Direct table row value does not occur in its own registered source quote", row_index=row_index, column=column_index, value=value, **context)
+            record["cell_literal_checks"] = check_results
+            record["source_supported_by_literal"] = all(item["supported_by_quote"] for item in check_results)
+        if human_record is not None:
+            source_check["human_visual_source_review"] = human_record
+        self.source_checks.append(source_check)
+        review = row.get("semantic_review")
+        valid_review = isinstance(review, dict) and review.get("status") == "reviewed" and review.get("reviewer") == "agent" and review.get("claim_supported") is True
+        record["semantic_review"] = review if valid_review else {"status": "pending", "claim_supported": review.get("claim_supported") if isinstance(review, dict) else None}
+        record["review_complete"] = valid_review
+        self.report.check("native_table_row_semantic_review", "pass" if valid_review else "pending", **context)
+        return row_index
+
     def _figure_path(self, raw_path: str) -> Path:
         candidate = Path(raw_path).expanduser()
         if candidate.is_absolute():
@@ -1049,12 +1346,17 @@ class EvidenceVerifier:
                     f"Native {kind} requires agent review confirming every source-supported cell/series, not only source existence",
                     **context,
                 )
+            if kind == "chart" and len(matching_actual) == 1:
+                self._check_chart_data_points(number, index, figure, matching_actual[0])
+            elif kind == "table" and len(matching_actual) == 1:
+                self._check_table_data_rows(number, index, figure, matching_actual[0])
             self.figure_checks.append({
                 **context,
                 "kind": kind,
                 "source": source,
                 "shape_id": shape_id,
                 "native_visual_review": review if review_valid else None,
+                "data_point_count": len(figure.get("data_points", [])) if isinstance(figure.get("data_points"), list) else None,
                 "image_association": "not_applicable_native_editable_visual",
             })
             return
@@ -1165,10 +1467,14 @@ class EvidenceVerifier:
                 )
 
     def _semantic_pending(self) -> bool:
-        return any(not item.get("review_complete") for item in self.claim_reviews)
+        return any(not item.get("review_complete") for item in self.claim_reviews) or any(not item.get("review_complete") for item in self.data_point_checks)
 
     def _document(self, status: str) -> dict[str, Any]:
         pending = [item for item in self.claim_reviews if not item.get("review_complete")]
+        pending_points = [item for item in self.data_point_checks if not item.get("review_complete")]
+        chart_points = [item for item in self.data_point_checks if "series_index" in item]
+        pending_chart_points = [item for item in pending_points if "series_index" in item]
+        table_rows = [item for item in self.data_point_checks if item.get("kind") == "native_table_data_row"]
         mechanical_status = "fail" if self.report.errors else "pass_with_warnings" if self.report.warnings else "pass"
         return {
             "schema_version": "1.0",
@@ -1188,6 +1494,8 @@ class EvidenceVerifier:
                 "source_quote_checks": self.source_checks,
                 "figure_checks": self.figure_checks,
                 "existing_body_checks": self.body_checks,
+                "native_chart_data_point_checks": chart_points,
+                "native_table_data_row_checks": table_rows,
                 "actual_slide_count": len(self.deck.slides) if self.deck else None,
                 "pptx_package_parts": self.deck.part_count if self.deck else None,
             },
@@ -1197,14 +1505,22 @@ class EvidenceVerifier:
                 "all_claims_reviewed": not pending,
                 "claims": self.claim_reviews,
                 "pending_claims": [{"slide": item.get("slide"), "claim_id": item.get("claim_id")} for item in pending],
-                "note": "Mechanical text and quote matches do not establish semantic entailment. The agent must inspect each claim and original source.",
+                "chart_data_points": chart_points,
+                "pending_chart_data_points": [{"slide": item.get("slide"), "shape_id": item.get("shape_id"), "series_index": item.get("series_index"), "point_index": item.get("point_index")} for item in pending_chart_points],
+                "all_chart_data_points_reviewed": not pending_chart_points,
+                "table_data_rows": table_rows,
+                "note": "Mechanical text, value and quote matches do not establish semantic entailment. The agent must inspect each claim/datum and original source. Computed/read-off values require a derivation note.",
             },
             "summary": {
                 "errors": len(self.report.errors),
                 "warnings": len(self.report.warnings),
                 "claims": len(self.claim_reviews),
-                "pending_semantic_reviews": len(pending),
+                "pending_semantic_reviews": len(pending) + len(pending_points),
                 "figures": len(self.figure_checks),
+                "native_chart_data_points": len(chart_points),
+                "pending_native_chart_data_reviews": len(pending_chart_points),
+                "native_table_data_rows": len(table_rows),
+                "native_visual_data_reviews": len(self.data_point_checks),
                 "body_paragraphs_checked": len(self.body_checks),
             },
             "success_gate": {

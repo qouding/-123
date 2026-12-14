@@ -46,6 +46,7 @@ class Pipeline:
         self.result_path = self.output / "result.json"
         self.state_path = self.work / "run_state.json"
         self.deadline = args.deadline_epoch or (time.time() + args.budget_seconds)
+        self.started_monotonic = time.monotonic()
         self.commands: list[dict[str, Any]] = []
         from prepare_run import PlaceholderFactory, contract_to_schema
         case_document = self.read(self.case)
@@ -137,6 +138,75 @@ class Pipeline:
             self.append_change(f"{stage} failed: {detail}", error=True)
         return code == 0, detail
 
+    def mechanical_fingerprint(self) -> dict[str, Any]:
+        """Bind reuse to all actual inputs and executable scripts, not a cache timestamp."""
+        def hash_optional(path: Path | None) -> str | None:
+            return sha256_file(path.resolve()) if path is not None and path.is_file() else None
+        inputs = {}
+        for path in sorted(self.input_dir.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                inputs[path.relative_to(self.input_dir).as_posix()] = sha256_file(path)
+        scripts = {
+            path.name: sha256_file(path)
+            for path in sorted(self.scripts.glob("*.py"))
+        }
+        return {
+            "case": hash_optional(self.case),
+            "spec": hash_optional(self.args.spec),
+            "requirements": hash_optional(self.args.requirements),
+            "template": hash_optional(self.args.template),
+            "starting_deck": hash_optional(self.args.starting_deck),
+            "inputs": inputs,
+            "scripts": scripts,
+        }
+
+    def reusable_mechanical(self, fingerprint: dict[str, Any]) -> dict[str, Any] | None:
+        if self.args.no_reuse:
+            return None
+        cache_path = self.work / "mechanical_cache.json"
+        if not cache_path.is_file():
+            return None
+        try:
+            cache = self.read(cache_path)
+            if cache.get("fingerprint") != fingerprint or cache.get("stage") != "mechanical_complete":
+                return None
+            build = self.read(self.output / "build" / "build_report.json")
+            audit = self.read(self.output / "build" / "audit.json")
+            verification = self.read(self.output / "build" / "evidence_verification.json")
+            render = self.read(self.output / "rendered" / "render_report.json")
+            paths = {
+                "pptx": self.output / "presentation.pptx",
+                "evidence": self.output / "build" / "evidence_map.json",
+                "pdf": self.output / "rendered" / "presentation.pdf",
+            }
+            if any(not path.is_file() or path.is_symlink() for path in paths.values()):
+                return None
+            hashes = {key: sha256_file(path) for key, path in paths.items()}
+            if hashes != cache.get("artifact_hashes"):
+                return None
+            if build.get("output_sha256") != hashes["pptx"] or audit.get("sha256") != hashes["pptx"]:
+                return None
+            if verification.get("status") != "pass" or verification.get("success_gate", {}).get("accepted") is not True or verification.get("pptx_actual_sha256") != hashes["pptx"]:
+                return None
+            if audit.get("target_template_check", {}).get("accepted") is not True or render.get("source", {}).get("sha256") != hashes["pptx"]:
+                return None
+            if build.get("status") != "success" or audit.get("status") not in {"pass", "review"} or render.get("status") not in {"rendered", "rendered_with_warnings"}:
+                return None
+            if build.get("migration_mode") and (not (self.output / "build" / "migration_report.json").is_file() or self.read(self.output / "build" / "migration_report.json").get("status") != "success"):
+                return None
+            if render.get("output", {}).get("pdf_sha256") != hashes["pdf"]:
+                return None
+            pngs = render.get("output", {}).get("pngs")
+            if not isinstance(pngs, list) or len(pngs) != render.get("source", {}).get("slide_count"):
+                return None
+            for index, record in enumerate(pngs, start=1):
+                path = Path(record.get("path", ""))
+                if record.get("slide") != index or not path.is_file() or path.is_symlink() or sha256_file(path) != record.get("sha256"):
+                    return None
+            return {"cache": cache, "verification": verification, "pptx_sha256": hashes["pptx"], "pdf_sha256": hashes["pdf"]}
+        except (ValueError, TypeError, KeyError, OSError, json.JSONDecodeError):
+            return None
+
     def initialize(self) -> tuple[bool, str]:
         if not self.state_path.is_file() or not self.result_path.is_file():
             if self.result_path.is_file() and self.read(self.result_path).get("status") == "success":
@@ -163,6 +233,23 @@ class Pipeline:
             ok, detail = self.run("inventory_inputs", "inventory_inputs.py", ["--input-dir", self.input_dir, "--out", inventory, "--text-dir", self.work / "source_text"])
             if not ok:
                 return self.finish("information", detail)
+        if self.result_path.is_file() and self.read(self.result_path).get("status") == "success":
+            message = "Existing success is retained; full rebuild was not started. Use a distinct work/output directory for a new case version."
+            self.checkpoint("completed_result_preserved", "success", message)
+            print(json.dumps({"status": "success", "reused_existing_success": True, "result": str(self.result_path)}, ensure_ascii=False))
+            return 0
+        fingerprint = self.mechanical_fingerprint()
+        reused = self.reusable_mechanical(fingerprint)
+        if reused is not None:
+            self.checkpoint("mechanical_cache", "success", f"Reusing mechanically validated PPTX/PDF/PNGs for unchanged case, inputs, spec, template, requirements and scripts: {reused['pptx_sha256']}")
+            self.append_change("Reused existing mechanically validated outputs for an unchanged content fingerprint; no rebuild, re-render or reset of existing visual observations was performed.")
+            if not (self.output / "review" / "slide_reviews.json").is_file():
+                ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--manifest", self.output / "review" / "slide_reviews.json"], reserve=35)
+                if not ok:
+                    return self.finish("review_initialization", detail)
+            self.checkpoint("render_and_visual_review", "review_required", "Unchanged mechanical artifacts reused; actual visual review/final contract checks remain mandatory")
+            print(json.dumps({"status": "partial", "mechanical_reuse": True, "stages_skipped": ["inventory", "build", "audit", "evidence_verification", "render"], "elapsed_seconds": round(time.monotonic() - self.started_monotonic, 3), "next": "Actual visual review and --resume-after-review are still required"}, ensure_ascii=False))
+            return 0
         builder = "migrate_deck.py" if self.args.starting_deck and self.args.template else "build_deck.py"
         build_arguments: list[str | Path] = ["--spec", self.args.spec, "--output", self.output / "presentation.pptx", "--report-dir", self.output / "build"]
         if self.args.template:
@@ -190,10 +277,22 @@ class Pipeline:
         ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--manifest", self.output / "review" / "slide_reviews.json", "--force"])
         if not ok:
             return self.finish("review_initialization", detail)
+        self.dump(self.work / "mechanical_cache.json", {
+            "schema_version": "1.0",
+            "created_utc": utc_now(),
+            "stage": "mechanical_complete",
+            "fingerprint": fingerprint,
+            "artifact_hashes": {
+                "pptx": sha256_file(self.output / "presentation.pptx"),
+                "evidence": sha256_file(self.output / "build" / "evidence_map.json"),
+                "pdf": sha256_file(self.output / "rendered" / "presentation.pdf"),
+            },
+            "reuse_rule": "Only reuse while current inputs, spec, target, requirements, all scripts and all reports/artifacts remain valid and identical; Agent visual review is never skipped."
+        })
         self.checkpoint("render_and_visual_review", "review_required", "Actual PNG review and semantic review disclosures required before success")
         message = "Mechanical pipeline complete. result.json remains partial pending actual per-slide review, warning dispositions and final contract fields."
         self.append_change(message)
-        print(json.dumps({"status": "partial", "next": "Inspect each actual PNG, complete review/slide_reviews.json, finalize original output_contract fields, then rerun with --resume-after-review", "remaining_seconds": round(self.remaining(), 3), "evidence_status": verification.get("status")}, ensure_ascii=False))
+        print(json.dumps({"status": "partial", "mechanical_reuse": False, "elapsed_seconds": round(time.monotonic() - self.started_monotonic, 3), "next": "Inspect the contact sheet and necessary detailed PNGs, complete review/slide_reviews.json, finalize original output_contract fields, then rerun with --resume-after-review", "remaining_seconds": round(self.remaining(), 3), "evidence_status": verification.get("status")}, ensure_ascii=False))
         return 0
 
     def resume_review(self) -> int:
@@ -246,6 +345,7 @@ def parse_args() -> argparse.Namespace:
     deadline.add_argument("--deadline-epoch", type=float)
     deadline.add_argument("--budget-seconds", type=float, default=780)
     parser.add_argument("--resume-after-review", action="store_true")
+    parser.add_argument("--no-reuse", action="store_true", help="Force a fresh build/audit/render; never force-skip actual visual review")
     return parser.parse_args()
 
 

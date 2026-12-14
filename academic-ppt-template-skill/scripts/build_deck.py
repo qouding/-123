@@ -661,6 +661,7 @@ def main() -> int:
                     "source": figure.get("source"),
                     "fit": figure.get("fit", "contain") if kind == "figure" else None,
                     "native_visual_review": figure.get("native_visual_review"),
+                    "data_points": figure.get("data_points", []),
                 }
                 try:
                     visual_box = (cell_left, cell_top, cell_width, max(Inches(0.35), cell_height - caption_height))

@@ -96,9 +96,56 @@
 }
 ```
 
-Agent 只有在逐项核对后才能登记：表格的所有表头/单元格，图表的 chart type、categories、series 名称、数值顺序、单位及必要限定。不要把一组 visuals 的一次浏览写成每一项都已核对。缺失该记录会产生 `native_visual_review_pending` warning，使证据报告不是 `pass`，最终不能成功。验证器还逐页读取实际 PPTX 原生对象，以 `shape_id + kind` 要求一对一证据/复核登记；未登记额外表格、错误类型/ID、重复声明均失败，不能用页上另一对象的 review 代替。
+Agent 只有在逐项核对后才能登记：表格的所有表头/数据行，图表的 chart type、categories、series 名称、数值顺序、单位及必要限定。缺失该记录会产生 `native_visual_review_pending` warning，使证据报告不是 `pass`，最终不能成功。验证器还逐页读取实际 PPTX 原生对象，以 `shape_id + kind` 要求一对一证据/对象复核登记；未登记额外表格、错误类型/ID、重复声明均失败，不能用页上另一对象的 review 代替。该对象层记录不覆盖下述逐点/逐行数据复核。
 
-原生图表在 XML 中属于复杂 graphicFrame；通过 review 只表示已登记 Agent 的来源核对，不代表工具已理解图表，也不代替幻灯片 PNG 的文字、图例和布局检查。未被支持的 SmartArt/OLE 对象不能借 `native_visual_review` 冒充原生 table/chart。
+### 4.1 原生图表：每个 series point 的真实值与来源
+
+每个图表提供 `data_points` 数组。每个实际缓存点恰有一条登记，`series_index`、`point_index` 均从 0 开始；`value` 是有限数值。验证器从实际 PPTX slide relationship 定位 chart XML，读取 series 的缓存点，检查位置覆盖、无重复以及 `value` 与实际值相符。未缓存/无法读取、缺点、重复点、额外未对账点均失败。
+
+每个点各自保留 `source_file`、正整数 `page`、`quote` 和与 claim 相同三字段的 `semantic_review`。`support_type` 可选：
+
+- `direct`：默认值；归一化引文中必须有对应数值，含逗号的阿拉伯数字及科学计数法按数值比较；字符串或“大约相符”不保证其他数学条件。
+- `computed`：必须有具体 `derivation_note`，说明公式、输入值与单位；不能把计算结果冒充原文直接数字。
+- `read_off`：必须有具体图读/估计说明。像素可读性、精度及其他必要视觉来源复核仍由 Agent 实际完成，不得借此制造精度。
+
+两者的计算/估计记录仍需要真实来源页引文和 Agent 语义复核；扫描/乱码引文的视觉例外同样只由真实阅图产生。逐点值一致不证明因果关系、统计推断或图表视觉布局正确。
+
+```json
+{
+  "series_index": 0,
+  "point_index": 0,
+  "value": 40.0,
+  "support_type": "direct",
+  "source_file": "synthetic_research_source.pdf",
+  "page": 4,
+  "quote": "Result C0: the synthetic score is 40.0 units.",
+  "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+}
+```
+
+### 4.2 原生表格：每个 data row 的实际单元格与来源
+
+表格的 `data_points` 是逐**数据行**数组，不是表头记录。每行 `row_index` 从 0 开始（实际首个数据行在 PPTX XML 中为第二行），`values` 与该行实际单元格数量、顺序和规范化文本一致。表头 `columns` 与实际表头也必须一致。文本单元格可直接写字符串；数值单元格可写 JSON 有限数值，但输出 PPTX 中实际以文本单元格保存。漏行、重复行、未知行、表头或单元格错配均失败。
+
+每行独立登记来源页、引文、语义复核和 `support_type`。`direct` 的字符串值须在该行引文中出现，数值按其数值比较；编造一行所属条件的引文不能支持另一行。`computed` 与 `read_off` 的要求与图表相同。示例：
+
+```json
+{
+  "row_index": 0,
+  "values": ["C0", "40.0", "8"],
+  "support_type": "direct",
+  "source_file": "synthetic_research_source.pdf",
+  "page": 5,
+  "quote": "Table row C0 records 40.0 units with n = 8.",
+  "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+}
+```
+
+`mapped_existing_text` 还必须覆盖表头及各行的实际文本；它只检查正文覆盖，不承担上述科学来源核验。
+
+逐点/逐行结果分别记录在 `mechanical_checks.native_chart_data_point_checks` 和 `native_table_data_row_checks`。任一记录未复核时报告只能为 `review`，即便命令退出 0，最终也不会成功。
+
+原生图表/表格在 XML 中属于复杂 graphicFrame；通过 review 只表示已登记 Agent 的来源核对及实际结构/数值比对，不代表工具已理解科研含义，也不代替幻灯片 PNG 的文字、图例和布局检查。未被支持的 SmartArt/OLE 对象不能借 `native_visual_review` 或空泛 `data_points` 冒充原生 table/chart。
 
 ## 5. `mapped_existing_text`：登记保留/重建的实际文本
 

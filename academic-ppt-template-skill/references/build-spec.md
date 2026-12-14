@@ -107,6 +107,17 @@ PDF 区域可用 `extract_pdf_figure.py` 提取。其 `--bbox X0 Y0 WIDTH HEIGHT
   "font_pt": 13,
   "caption": "Synthetic source-supported table",
   "source": {"source_file": "synthetic-note.pdf", "page": 1},
+  "data_points": [
+    {
+      "row_index": 0,
+      "values": ["Synthetic condition A", "42.0 units"],
+      "support_type": "direct",
+      "source_file": "synthetic-note.pdf",
+      "page": 1,
+      "quote": "Synthetic condition A: 42.0 units.",
+      "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+    }
+  ],
   "native_visual_review": {
     "reviewed": true,
     "reviewer": "agent",
@@ -117,7 +128,7 @@ PDF 区域可用 `extract_pdf_figure.py` 提取。其 `--bbox X0 Y0 WIDTH HEIGHT
 
 至少一列、一行数据，每行长度必须等于列数。生成的是 PowerPoint 表格对象，不是表格截图。`caption` 可选，仍是独立可编辑文本框。构建器将插入后的最终 `shape_id`、表头、数据行和来源复制到 evidence map。
 
-`native_visual_review` 只能在 Agent 逐项对照原始来源、确认每个单元格后填写；它也不能代替渲染后的可读性检查。
+每个数据行（不含表头）必须有一条 `data_points` 记录。`row_index` 从 0 开始，`values` 与实际单元格一致；每行负责自己的来源页/引文/`semantic_review`。验证器读取 PPTX 实际表头和单元格，不能用整表复核漏掉某一行。合成 `quote` 仅示意形状，正式案例必须来自读取到的真实来源。对象级 `native_visual_review` 另用于核对标签、单位和结构，不能代替逐行或渲染可读性检查。直接、计算和图读值的区别见 `evidence-spec.md`。
 
 ## 7. 原生可编辑图表
 
@@ -144,7 +155,22 @@ PDF 区域可用 `extract_pdf_figure.py` 提取。其 `--bbox X0 Y0 WIDTH HEIGHT
 
 支持 `line`、`column`、`bar`、`pie`。每个 series 的 `values` 数量必须等于 categories 数量，值必须是有来源的有限 JSON 数值，布尔值不算数值。生成的是带嵌入工作簿数据的原生图表。当前接口不是通用 PowerPoint 图表样式迁移器：坐标轴、误差棒、数据标签和复杂组合图需要额外人工检查，无法保真时保持 `partial`。
 
-每个原生图表都需要独立的 `native_visual_review`，确认类别、系列名、每个值、排序和单位，而非仅确认“来源文件存在”。
+每个原生图表都需要独立的 `native_visual_review`，确认类别、系列名、每个值、排序和单位，而非仅确认“来源文件存在”。同一对象的 `data_points` 还需逐点登记以下信息；不允许漏点、重复位置或把同一 series 的多个点笼统标注为一个数据：
+
+```json
+{
+  "series_index": 0,
+  "point_index": 0,
+  "value": 40.0,
+  "support_type": "direct",
+  "source_file": "synthetic-note.pdf",
+  "page": 1,
+  "quote": "Synthetic endpoint A: 40.0 units.",
+  "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": true}
+}
+```
+
+序列与点索引均从 0 开始；验证器把它与实际 PPTX chart XML 的缓存值对账。`direct` 必须在引文中找到对应数值；`computed`/`read_off` 必须填写与具体算法或图读过程相符的 `derivation_note`，并另附真实来源引文和 Agent 语义复核，规则和报告见 `evidence-spec.md`。
 
 ## 8. 布局与可编辑性的实际范围
 

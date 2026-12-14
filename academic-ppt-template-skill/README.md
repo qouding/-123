@@ -16,9 +16,13 @@
 - `scripts/review_slides.py`：初始化/验证逐页 Agent 视觉记录；脚本本身不会看图。
 - `scripts/run_pipeline.py`：带 deadline 的机械首轮和 `--resume-after-review` 最终回路。
 - `scripts/check_result.py`：原 `output_contract`、真实路径和全部严格成功门禁。
+
+`verify_evidence.py` 逐点核对图表实际缓存值，逐行核对表格实际单元格；其 `data_points` 来源页、引文和 Agent 语义记录缺一不可。`run_pipeline.py` 还以 case/输入/spec/requirements/模板和全部运行脚本的哈希复用未变且已通过机械检查的产物，减少不必要的重建/渲染；不会自动批准视觉或科学复核。
 - `references/`：按需读取的当前规范。
 - `examples/`：合成 `example_only` 结构；构建器拒绝直接把规格示例当案例。
-- `tests/smoke_test.py`、`SELF_TEST.md`：当前 38 项隔离合成回归及边界，不代表官方成绩。
+- `tests/smoke_test.py`：当前 42 项隔离合成回归，包括直接值拒绝、未复核数据拒绝和计算值说明。
+- `tests/realistic_case_test.py`：8 页、跨模板 A→B、原生图表逐点/表格逐行、真实渲染和机械复用的压力案例。prepare 后必须先由 Agent 查看真实源图，不会自动通过。
+- `SELF_TEST.md`：实际测试结果、耗时与适用边界，不宣称官方成绩或基础 Agent 对照结论。
 
 详细规范索引：
 
@@ -30,7 +34,7 @@
 | `references/result-json.md` | 原合同、partial-first、全部路径的严格成功条件。 |
 | `references/run-requirements.example.json` | 页数、时长、备注和目标模板 path+SHA-256 的合成字段形状。 |
 | `references/artifact-budget.md` | 900 秒全局/阶段时间盒、pipeline 与 resume。 |
-| `references/selftest-schema.md` | smoke 报告字段、当前 38 项及 pending/真实成功的区别。 |
+| `references/selftest-schema.md` | smoke 报告字段、当前 42 项及 pending/真实成功的区别。 |
 | `references/check-result-fields.json` | 当前常见合同字段和产物路径的紧凑 partial 示例。 |
 
 ## 依赖与版本
@@ -81,7 +85,7 @@ python "$SKILL_DIR/scripts/run_pipeline.py" \
 
 原稿模式使用 `--starting-deck`；跨模板 A→B 同时传 `--starting-deck A --template B`。起始稿的所提供目标母版身份由 builder 以真实 path/hash 写入 `target_template`，但仍须通过 independent audit。首轮只完成机械流程并初始化 pending review，**正常返回时 result 仍为 partial**。
 
-Agent 打开每个 `/app/output/rendered/slides/slide-*.png`，完成 `/app/output/review/slide_reviews.json` 和 warning dispositions，检查 claim/native visual attestations 与原合同字段。保持首轮其它参数和同一 deadline，加：
+Agent 先打开 `contact_sheet.png` 做整册筛查，再打开密集、图表/表格、出现 warning 或缩略图不足以判断的逐页 PNG；每页保留独立真实观察，不能用一次浏览统一批准。完成 `/app/output/review/slide_reviews.json`、warning dispositions，检查 claim 和图表逐点/表格逐行复核及原合同字段。保持首轮其它参数和同一 deadline，加：
 
 ```bash
 python "$SKILL_DIR/scripts/run_pipeline.py" \
@@ -137,4 +141,4 @@ python "$SKILL_DIR/scripts/check_result.py" --case /input/case.json \
 PYTHONDONTWRITEBYTECODE=1 python tests/smoke_test.py --work-dir /tmp/academic-ppt-skill-test
 ```
 
-当前实际结果为 38/38；它不是自动正向成功证明。真实正向 result 是在主代理看图后另行验证的，见 `SELF_TEST.md`。提交只含 UTF-8 文本，无二进制演示文件、临时报告、符号链接或凭据。
+当前基础回归实际为 42/42。另有 8 页跨模板合成压力案例：机械首轮 7.061 s，同指纹复跑 0.383 s；原生图表逐点和表格逐行证据、真实逐页视觉记录及最终合同均通过。耗时只是本次本机机械测试，不包含科研理解、模型请求或视觉复核。真实结果、复跑流程与边界见 `SELF_TEST.md`、`tests/realistic_case_test.py`。提交只含 UTF-8 文本，无二进制演示文件、临时报告、符号链接或凭据。
