@@ -1,6 +1,6 @@
 # Evidence-grounded Paper to Academic Slides
 
-An agent-callable Skill for converting actual research papers into editable, template-faithful academic presentations with claim-led slides, page-level evidence mapping, distinct speaker notes, and real rendered QA.
+A focused agent-callable Skill for one problem: restructuring actual research papers into editable academic talks without breaking claim-to-figure/table/source alignment. Template fidelity, notes and rendered QA are delivery gates; tools are invoked only when the case needs them rather than as a mandatory all-tools pipeline.
 
 ## What it solves
 

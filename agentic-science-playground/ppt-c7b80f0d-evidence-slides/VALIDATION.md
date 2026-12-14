@@ -14,6 +14,12 @@ Tests below are local synthetic software tests performed during development. The
 
 Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
 
+## Version 1.2.0 focused-path revision
+
+The Skill was narrowed to claim–evidence alignment and no longer requires all-reference reading or all-tools execution. Comparing the previous submitted `outputs/SKILL.md` with this version, character count decreased from 14,411 to 10,360 (28.1%). The runtime script interfaces were unchanged.
+
+After restoring the declared dependencies in a reset development environment, the full 25-check suite was rerun and every check was `true`. This establishes regression compatibility of the focused instructions with the existing tools; it does not measure hidden-case scientific quality or predict a new platform score.
+
 ## Synthetic end-to-end regression
 
 Command:

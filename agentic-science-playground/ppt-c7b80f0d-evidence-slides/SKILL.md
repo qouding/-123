@@ -1,162 +1,166 @@
 ---
 name: evidence-paper-to-slides
-description: Convert a research paper or scientific source bundle into an editable, template-faithful academic presentation with a claim-led slide narrative, page-level evidence citations, distinct speaker notes, and rendered QA. Use when given a paper/PDF plus PPTX/template/starting deck, an audience/time/slide limit, or a request for a verifiable research talk, journal club, thesis update, or conference presentation. Also handles PDF extraction failures, missing fonts, oversized tables, image-only equations, and incomplete evidence without inventing results.
+description: Turn an actual research paper into a concise academic presentation while preserving claim-to-figure/table/source alignment. Use for paper-to-PPT, journal club, research update, thesis or conference slides, especially with a required template, starting deck, audience, time, slide limit, evidence map, speaker notes, or rendered verification. Prevents section-copying, wrong figure references, unsupported numbers and overclaimed conclusions; adapts existing decks locally without inventing scientific content.
 ---
 
-# Evidence-grounded paper to academic slides
+# Claim–evidence aligned academic slides
 
-Turn the **actual supplied source files** into a scientific argument that can be presented and audited. Do not merely compress sections into bullets. Preserve the required template and deliver an editable deck, rendered previews, a page-level evidence map, and an honest structured result.
+Solve one problem: **restructure the paper into a talk without breaking the link between each slide claim and its actual evidence**. Template fidelity, editable objects, notes, rendering and structured outputs are acceptance gates, not reasons to expand the workflow.
 
-## Required reading and paths
+## Source authority and scope
 
-At runtime, work under `/app/work`, put final artifacts under `/app/output`, and resolve this skill's resources relative to the installed `SKILL.md` (normally `/skills/weekly-skill`). Read these references when their phase begins:
+- Read `/input/case.json`, `/input/task.md` and the actual referenced files. The paper and task—not filenames, domain labels or prior knowledge—determine the science.
+- Follow the required audience, language, duration, exact/maximum slide count, template and starting-deck instructions. Every slide counts unless explicitly exempted.
+- Distinguish the authors' results from prior work, experimental evidence from schematics, association from causation, and reported values from presentation-derived calculations.
+- Preserve numerical strings, units, sign, uncertainty, sample size, dataset/system, comparator and consequential qualifiers. If a claim cannot be verified, omit it or record a specific uncertainty.
+- Work under `/app/work`; deliver under `/app/output`. Save honest partial artifacts early. Never fabricate missing tools, sources, renders, comparisons or scores.
 
-1. `references/runtime-contract.md` — input/output, timing, and partial-result rules.
-2. `references/evidence-and-narrative.md` — scientific extraction, slide claims, citations, and notes.
-3. `references/deck-spec.md` — the complete `deck_spec.json` schema.
-4. `references/quality-gates.md` — rendering, scientific, and delivery checks.
-5. `references/failure-playbook.md` — only when a listed failure occurs.
+## Minimal procedure
 
-Use the scripts in `scripts/`; they are operational defaults, not substitutes for reading the paper. The model must decide the scientific claims, source spans, slide order, and qualifications.
+Resolve `SKILL_DIR` relative to this file (normally `/skills/weekly-skill`). Scripts are available but **use only those needed by the case**. Do not read every reference or run every script by default.
 
-## Non-negotiable rules
+### 1. Freeze the contract and create a fallback result
 
-- Read `/input/case.json`, `/input/task.md`, and all referenced material before choosing a storyline. Never infer source content from a filename, domain label, abstract alone, or prior knowledge.
-- Treat the paper and supplied task as the sole factual basis. Distinguish the authors' results, prior work, proposed methods, illustrations, and your presentation-level synthesis.
-- One slide carries one principal claim. Every scientific claim, number, unit, comparison, and limitation has an evidence entry with a precise source locator. Unsupported content is omitted or explicitly marked unresolved; never fabricate a citation.
-- Keep numerical strings, signs, uncertainty, sample sizes, conditions, and qualifiers exactly supported by the source. Do not promote a schematic to experimental evidence or an association to causation.
-- Follow the actual audience, duration, slide limit, mandatory sections, template, starting-deck edit/adapt instructions, and software constraints. A slide limit includes every slide unless the task says otherwise.
-- Preserve slide size, master/layout, theme, footer, and required existing objects. Do not rebuild a supplied template as a blank white deck.
-- Keep body text, tables, and native diagrams editable. Source figure crops may be raster images; never screenshot an entire slide or flatten the deck.
-- Speaker notes add the spoken transition, interpretation, conditions, and backup evidence; they must not repeat the visible bullets verbatim.
-- Produce both PPTX and real PDF/PNG renders. Inspect every rendered page, not only the export log. Record missing fonts or unresolved layout issues.
-- Return all original `output_contract` fields and `case_id` in `result.json`. Include honest status, sources, uncertainties, and change records. A partial result is preferable to a fabricated complete one.
-
-## Workflow
-
-### 1. Inventory inputs and freeze constraints
-
-Create output/work directories and run:
+Run:
 
 ```bash
-python3 "$SKILL_DIR/scripts/inspect_inputs.py" \
-  --input /input --work /app/work --output /app/output
-python3 "$SKILL_DIR/scripts/finalize_result.py" \
-  --case /input/case.json --output-dir /app/output --status partial \
-  --uncertainty "Run initialized; presentation and verification artifacts are still pending."
+python3 "$SKILL_DIR/scripts/inspect_inputs.py" --input /input --work /app/work --output /app/output
+python3 "$SKILL_DIR/scripts/finalize_result.py" --case /input/case.json --output-dir /app/output --status partial \
+  --uncertainty "Run initialized; presentation and verification are pending"
 ```
 
-The second command is mandatory and should finish within the first 90 seconds. It creates a contract-valid partial `result.json` before paper interpretation. Replace it as real artifacts become available; never wait until the end to create the only structured result.
+Read the actual task, template/starting-deck inventory and original `output_contract`. Record constraints and tool/font availability in `run_record.json`. This partial `result.json` must exist within 90 seconds.
 
-Read `input_inventory.json`, the case JSON, task text, source PDFs, and template/starting-deck inventory. Resolve contradictions explicitly in `run_record.json`; do not silently choose a convenient constraint. Write a `constraints` object containing audience, duration, maximum/exact slides, language, required sections, template path, starting-deck path, edit mode, and output-contract fields.
+### 2. Extract the contribution and a small evidence ledger
 
-Check `python-pptx`, PyMuPDF, LibreOffice/`soffice`, Poppler, and available fonts. Install only documented Python dependencies if network/policy permits; otherwise use the available equivalent and record the substitution. Never claim a render or software check that did not run.
-
-### 2. Extract a source index before drafting slides
-
-For each PDF, run:
+Index each relevant PDF without rendering every page:
 
 ```bash
-python3 "$SKILL_DIR/scripts/extract_pdf.py" \
-  --pdf SOURCE.pdf --source-id SOURCE_ID --out /app/work/sources/SOURCE_ID --no-render
+python3 "$SKILL_DIR/scripts/extract_pdf.py" --pdf SOURCE.pdf --source-id SOURCE_ID \
+  --out /app/work/sources/SOURCE_ID --no-render
 ```
 
-Start with text-only extraction. After identifying the relevant evidence pages, render only those pages, for example `--render-pages 3,5,7` without `--no-render` (the same command updates the index and retains all page text). Use `pages/page-NNN.txt`, `source_index.json`, and selected page images to locate the research problem, method, primary results, limitations, figures, tables, and captions. Read surrounding paragraphs for figure/table interpretation; captions alone are insufficient. For scanned or malformed PDFs, use the supplied OCR/render tools and mark OCR-derived text as uncertain.
+Read the abstract, final introduction paragraphs, method overview, results with captions and surrounding prose, and discussion/limitations. Write one throughline:
 
-When a slide needs a source figure/table crop, use `extract_assets.py` with a page number and explicit clip rectangle determined from the rendered page:
+**specific gap → actual approach → strongest evidence → bounded conclusion**
 
-```bash
-python3 "$SKILL_DIR/scripts/extract_assets.py" \
-  --pdf SOURCE.pdf --page 5 --clip "x0,y0,x1,y1" \
-  --out /app/work/assets/fig2.png --label "Fig. 2" --dpi 220
+Create a compact ledger of only the evidence needed for the talk. Each entry contains:
+
+```json
+{
+  "evidence_id": "E03",
+  "source_id": "paper",
+  "page": 7,
+  "kind": "figure",
+  "label": "Fig. 3b",
+  "section": "3.2 Main result",
+  "quote": "Short exact supporting prose when available",
+  "supports": "Exact proposed slide statement",
+  "caveat": "Condition, comparator or limitation",
+  "verification": "verified_against_source"
+}
 ```
 
-Preserve axis labels, units, legend, panel labels, and essential caption context. Do not crop away conditions needed to interpret a result. Record the PDF, page, clip rectangle, and label in the asset provenance. If exact cropping is unreliable, include the whole relevant figure or use a full-page preview with a clear locator.
+For every candidate result, verify the figure/table identity, panel or row/column, conditions, comparator, metric direction and result ownership. A number appearing on the same page is not sufficient context. Keep negative results and limitations that qualify the main conclusion.
 
-### 3. Build the scientific argument and evidence ledger
-
-Draft a one-sentence throughline: **problem/gap → approach → strongest evidence → bounded conclusion**. Allocate slides by evidentiary importance, not by the paper's section order. A typical research talk contains title/context, gap and question, approach, two to five evidence slides, limitations, and conclusion; adapt this to the actual task and source.
-
-For each planned slide, write its claim as a complete, defensible sentence, then attach evidence **before** polishing prose. Include counterevidence, negative results, and limitations that materially qualify the claim. Do not add related-work slides or methodological detail that displaces the strongest result under a tight slide limit.
-
-Create `/app/work/deck_spec.json` using `references/deck-spec.md`. Required per-slide fields include `id`, `title`, `claim`, `layout`, `blocks`, `evidence`, `notes`, and `transition`. Add `narrative_role`, `duration_sec`, and a concise `gold_standard` (`must_state`, `must_not_state`, `required_evidence_ids`) so review can distinguish necessary content from optional prose. Evidence locators must identify `source_id`, `kind`, `page`, and a specific figure/table/section/equation or quoted source span. Add visible short source labels on content slides.
-
-For an adapt task, `unchanged_slide_evidence` must cover every retained slide not otherwise targeted. The final evidence audit fails if any final PPTX slide lacks a record; do not silently drop the provenance of unchanged pages.
-
-### 4. Validate the plan and save a partial deck early
-
-Check the spec before building:
+Render only relevant evidence pages when visual inspection is needed:
 
 ```bash
-python3 "$SKILL_DIR/scripts/build_deck.py" \
-  --spec /app/work/deck_spec.json --output /app/output/presentation.pptx \
-  --template TEMPLATE.pptx --mode new --validate-only
+python3 "$SKILL_DIR/scripts/extract_pdf.py" --pdf SOURCE.pdf --source-id SOURCE_ID \
+  --out /app/work/sources/SOURCE_ID --render-pages 5,7
 ```
 
-Use `--starting-deck START.pptx --mode adapt` when the task requires editing or extending an existing deck. Use `--template TEMPLATE.pptx --mode new` when a new deck must use a template. If neither is supplied, `--mode new` creates a neutral fallback and records that no template was provided.
+If a source figure is needed, crop it with `extract_assets.py`; preserve axes, units, legends, panel labels and necessary caption context. Record PDF/page/clip provenance. Do not substitute a decorative image or redraw estimated values.
 
-For local edits to an existing deck, read `references/edit-operations.md` and prefer `edit_deck.py` before any append/build operation:
+### 3. Write the page-level argument before formatting
+
+Allocate slides by the throughline, not by section order. Normally include context/question, only the method needed to interpret results, the strongest two-to-five evidence slides, material limitations, and a bounded conclusion. Adapt to the actual task rather than forcing this pattern.
+
+For each final slide, record:
+
+- `title`: short claim-led wording;
+- `claim`: one complete, evidence-bounded proposition;
+- `evidence`: the ledger entries that directly support it;
+- `blocks`: concise visible text plus the real figure/table where useful;
+- `notes`: what to emphasize, a condition/backup detail, and a transition—not a copy of visible text;
+- `duration_sec` and `narrative_role`: enough to check time and necessity;
+- `gold_standard`: what a reviewer must find and which overclaim must not appear.
+
+Use the supplied `deck_spec.json` schema in `references/deck-spec.md` when using `build_deck.py`. A short spec with correct claims is preferable to an elaborate one. Title, agenda, conclusion and retained starting-deck slides also need final evidence records; purely navigational wording may cite the task/source sections it represents.
+
+### 4. Build the smallest compliant editable deck
+
+For a new template-based deck:
 
 ```bash
-python3 "$SKILL_DIR/scripts/edit_deck.py" \
-  --input /input/START.pptx --operations /app/work/edits.json \
-  --out /app/work/presentation.edited.pptx --report /app/output/edit_operations.json
+python3 "$SKILL_DIR/scripts/build_deck.py" --spec /app/work/deck_spec.json \
+  --template TEMPLATE.pptx --mode new --output /app/output/presentation.pptx
 ```
 
-It supports run-format-preserving `replace_text`, `set_text`, table `set_cell`, geometry-preserving `replace_image`, `set_notes`, `move_slide`, and task-authorized `delete_slide`. Locate objects by actual text, shape ID/name, or placeholder index; never assume a shape index. It refuses to overwrite the only input and records before/after content, image hashes, reasons, and evidence IDs. Feed the edited deck to `build_deck.py --mode adapt` only for genuinely new/rebuilt slides.
-
-Then build an honest first complete version as soon as the core slides are ready. Save `deck_spec.json`, `evidence_map.json`, and `run_record.json` under `/app/output` as well as the PPTX so a later failure leaves useful artifacts.
-
-### 5. Generate the editable presentation
+For an existing deck, make the smallest justified local edits. `edit_deck.py` supports targeted text/table/image/notes edits and task-authorized move/delete; read `references/edit-operations.md` only for this case:
 
 ```bash
-python3 "$SKILL_DIR/scripts/build_deck.py" \
-  --spec /app/work/deck_spec.json --output /app/output/presentation.pptx \
-  --template TEMPLATE.pptx --mode new
+python3 "$SKILL_DIR/scripts/edit_deck.py" --input START.pptx --operations /app/work/edits.json \
+  --out /app/work/edited.pptx --report /app/output/edit_operations.json
 ```
 
-The builder uses template layouts and placeholders where possible, preserves source dimensions, creates editable text/tables/shapes, inserts source assets with provenance, adds notes, and writes the evidence map. Multi-block automatic layouts use the actual body-placeholder geometry as the safe content region. Do not post-process the PPTX with an undocumented tool; record every manual or scripted modification in `change_records`.
+Use `build_deck.py --starting-deck /app/work/edited.pptx --mode adapt` only for pages that genuinely need rebuilding or appending. Preserve masters, layouts, required footers and unrelated objects. Never flatten a slide into an image. If a script does not support a required template feature, make a documented targeted `python-pptx` edit instead of forcing the generic layout.
 
-For an adapt task, inspect existing slides first. Keep required slides and objects, make the smallest justified local edits with `edit_deck.py`, and place new slides coherently. Deletion/reordering is permitted only when the task requires it and must appear in `edit_operations.json`. Merge the resulting change records into `run_record.json`.
+Save the first complete editable deck, final-slide evidence map, spec and run record by approximately 360 seconds. Refrain from optional decoration thereafter.
 
-### 6. Render, inspect, and repair
+### 5. Audit science and evidence once, then repair real errors
 
-```bash
-python3 "$SKILL_DIR/scripts/render_check.py" \
-  --pptx /app/output/presentation.pptx --spec /app/work/deck_spec.json \
-  --out /app/output/rendered --report /app/output/render_report.json
-```
+Compare every slide title, visible statement, table value and notes with its cited source. Check claim scope, figure/panel identity, number/unit, comparator, conditions, result ownership and limitations. Ensure visible source labels and `evidence_map.json` cover every final slide at its final position.
 
-Open the generated contact sheet and individual PNGs. Inspect **every page** for clipping, overflow, tiny text, overlapping objects, cropped labels, unsupported glyphs, image distortion, wrong template elements, and inconsistent source labels. Check slide count and notes programmatically. Repair the spec or targeted deck objects and rerender every affected page. Do not manufacture a repair cycle when no issue exists, and do not mark visual checks passed without viewing images. Prioritize scientific errors and clipping; stop optional decoration when the core gates pass.
-
-Run the mechanical traceability audit with one `--index source_id=...` per source:
+For text-indexed sources, run one mechanical audit:
 
 ```bash
-python3 "$SKILL_DIR/scripts/evidence_audit.py" \
-  --evidence /app/output/evidence_map.json \
+python3 "$SKILL_DIR/scripts/evidence_audit.py" --evidence /app/output/evidence_map.json \
   --index paper=/app/work/sources/paper/source_index.json \
-  --deck /app/output/presentation.pptx \
-  --out /app/output/evidence_audit.json
+  --deck /app/output/presentation.pptx --out /app/output/evidence_audit.json
 ```
 
-Resolve missing quotations, page mismatches, unsupported visible numbers/units, and invalid derivations; a number merely appearing somewhere on the page still needs contextual review. Complete the scientific audit separately: claim-to-source, number/unit, figure identity, result ownership, uncertainty, and limitations. See `references/quality-gates.md`. After actually viewing the PNGs, update `render_report.json` → `visual_inspection` with `status`, `inspected_pages`, and any `issues`. After actually checking claims against sources, set `run_record.json` → `scientific_audit` to an object containing `status`, `checked_slides`, `corrections`, and `unresolved`; `complete` requires both audits to be marked `passed` and is downgraded otherwise. If `evidence_audit.json` exists and failed, `complete` is also downgraded.
+Correct actual mismatches. If PDF extraction/OCR makes a mechanical match unreliable, inspect the rendered source and record that limitation rather than weakening scientific verification. Matching establishes traceability, not scientific validity.
 
-### 7. Finalize the structured result
-
-Copy the final spec to `/app/output/deck_spec.json`. Keep `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `run_record.json`, `presentation.pptx`, `presentation.pdf`, and `rendered/slide-*.png` (or document any unavailable item). Finalize with the **actual** case contract:
+### 6. Render, inspect all pages, and stop after actionable repairs
 
 ```bash
-python3 "$SKILL_DIR/scripts/finalize_result.py" \
-  --case /input/case.json --output-dir /app/output \
-  --status complete --pptx presentation.pptx --pdf presentation.pdf
+python3 "$SKILL_DIR/scripts/render_check.py" --pptx /app/output/presentation.pptx \
+  --spec /app/work/deck_spec.json --out /app/output/rendered --report /app/output/render_report.json
 ```
 
-Use `--status partial` when any required artifact or verification is unavailable, and supply `--uncertainty "specific limitation"` one or more times. The finalizer preserves every original output-contract field, adds concrete artifact paths and verification summaries, and refuses to label missing files complete. Read `result.json` afterward and verify that its status, sources, uncertainty, and change records describe this run.
+Open the contact sheet and full-size pages. Check clipping, overlap, tiny text, missing glyphs, distorted/cropped evidence, template objects, slide count and notes. Repair scientific errors first, then clipping/overlap; rerender affected pages. Do not invent repairs when no issue exists or spend the remaining budget on optional styling.
 
-## Minimal invocation example
+After actual inspection, update `render_report.json` → `visual_inspection` with status, inspected pages and issues. After the scientific comparison, update `run_record.json` → `scientific_audit` with status, checked slides, corrections and unresolved items.
 
-`examples/` contains a synthetic two-slide specification and case JSON; these are interface examples, **not official case results**. The complete commands and expected output shape are in `references/runtime-contract.md` and `examples/result.example.json`.
+### 7. Finalize honestly
 
-## Completion standard
+Keep `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `deck_spec.json`, `evidence_map.json`, applicable edit/asset records, `render_report.json`, `run_record.json` and `result.json`. Copy the final spec to `/app/output/deck_spec.json`, merge actual edit records, and run:
 
-Finish only when the deck tells the paper's actual contribution in the required order and limits; every slide is traceable; notes support delivery; the source is editable; all slides have been rendered and viewed; and the structured result accurately reports evidence, verification, unresolved issues, and changes. If time is short, retain the strongest evidence slides and mark omitted secondary material rather than weakening citation or render checks.
+```bash
+python3 "$SKILL_DIR/scripts/finalize_result.py" --case /input/case.json \
+  --output-dir /app/output --status complete
+```
+
+The finalizer preserves original contract fields and downgrades missing artifacts, failed evidence audits, absent visual inspection or absent scientific audit to `partial`. When necessary, use `--status partial --uncertainty "specific unresolved limitation"`. Read the final JSON and confirm that paths, status, sources, uncertainties and changes describe this run.
+
+## Time and stop rules
+
+- 0–90 s: contract, inputs, initial partial result.
+- 90–210 s: actual contribution and evidence ledger.
+- 210–360 s: slide argument and first complete editable deck.
+- 360–510 s: source figures and essential corrections only.
+- 510–720 s: evidence/scientific audit and rendering.
+- 720–870 s: targeted repairs and final result; reserve the final 30 s for file checks.
+
+Stop when the actual contribution is clear, every final slide is traceable, required objects remain editable, all pages have been viewed, and the result is honest. If time is short, omit secondary detail and report unfinished checks rather than adding unsupported content.
+
+## Reference routing
+
+- Scientific ambiguity: `references/evidence-and-narrative.md`.
+- Builder fields: `references/deck-spec.md`.
+- Starting-deck operations: `references/edit-operations.md`.
+- A specific failure: `references/failure-playbook.md`.
+- Final acceptance: `references/quality-gates.md`.
+
+The synthetic examples demonstrate interfaces only; they are not formal cases, scientific results or evidence of benchmark improvement.

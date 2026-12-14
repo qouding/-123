@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-14
+
+- Refocused the Skill on one measurable problem: preserving page-level claim–evidence alignment during paper-to-talk restructuring.
+- Rewrote the runtime path around contribution reading, a small evidence ledger, claim-led page planning, and one scientific/evidence audit before rendering.
+- Removed mandatory all-reference reading and all-tools execution; local editing and specialized references are now case-triggered.
+- Retained early partial delivery and required template/editability/render gates while reserving more of the 900-second budget for scientific content.
+- Rewrote the submission narrative so synthetic regression results support reliability only, not unmeasured scientific or baseline-comparison gains.
+- Reused the existing 25-check software regression suite without changing runtime script interfaces.
+
 ## 1.1.0 — 2026-12-14
 
 - Required a contract-valid partial `result.json` within the first 90 seconds and moved the first complete deck target to 360 seconds.
