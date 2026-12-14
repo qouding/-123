@@ -2,188 +2,181 @@
 name: scientific-publication-visualization
 description: >-
   Use when research tables or SQLite data must become complete, reproducible,
-  publication-ready figures. Provides deterministic CSV/TSV/SQLite plotting for
-  histograms, scatter plots, grouped distributions, group means with declared
-  error bars and correlation heatmaps; exports PDF/SVG/300-dpi PNG, captions,
-  statistics, plot data and reproduction files; strictly checks output_contract
-  fields and every declared deliverable. Never writes prepared answers.
+  publication-ready figures. A plan-driven runner audits real inputs, generates
+  histograms, scatter plots, grouped distributions, group means and correlation
+  heatmaps, writes tables and read-only query results, independently rechecks
+  source-to-figure values, exports PDF/SVG/300-dpi PNG with captions and
+  reproduction files, and verifies every output_contract field and deliverable.
+  Never writes prepared answers.
 ---
 
-# 科研数据可视化：完整、正确、可复跑的图件交付
+# 科研数据可视化：完整、正确、可复跑的案例交付
 
-本 Skill 只解决一个问题：**把给定科研数据做成任务要求的全部图件与结果，使每个数值可溯源、每张图可直接检查、每次运行可复现。** 它不提供“建议画柱状图”的文字答案，也不提交任何正式案例的预制结果。
+本 Skill 只解决一个问题：**把给定科研数据做成任务要求的全部图件与结果，使每个数值可溯源、每张图可检查、每次运行可复现。** 不提供绘图建议代替真实图件，不包含正式案例的预制结果。
 
-## 0. 铁律与路径
+## 0. 铁律
 
-- 输入文件永不修改；缺失、零、不适用分别记录，不能互相替代。
-- **相同测量行默认保留**。只有任务书或数据字典明确给出重复判定规则时才去重。
-- 未检验写 `not_tested`，不能写 `ns`；`ns` 只用于已完成检验且不显著。
-- 不自动补值、不静默删异常、不编造单位或统计结论。
-- `result.json` 保留原始 `case_id` 和全部 `output_contract` 字段；`status=ok|partial|failed` 必须诚实。
-- 所有最终结果和可复核证据交付到 `/app/output`；中间文件放 `/app/work`。
+- 实际读取 `/input/case.json`、`task.md`、数据字典、资源清单和数据文件；不能凭列名或领域标签臆断内容。
+- 输入文件永不修改；缺失、零、不适用分别记录。
+- **相同测量行默认保留**。只有任务书或数据字典明确给出规则时才去重，并记录授权依据和原始行值。
+- 未检验写 `not_tested`，不能写 `ns`；p 值必须配效应量与区间。
+- 不自动补值、不静默删异常、不编造单位、统计量或软件状态。
+- 最终结果和可复核证据进入 `/app/output`；中间文件放 `/app/work`。
+- `result.json` 保留原始 `case_id` 和全部 `output_contract` 字段，`status=ok|partial|failed` 必须诚实。
 
 ```bash
 SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"
-mkdir -p /app/work /app/output/evidence
 ```
 
-## 1. 核心流程：先落盘，再完整交付
+## 1. 统一入口：计划 → 执行 → 独立复核 → 目检收尾
 
-### 第 1 步：读取实际任务并立即写出部分结果
+### 第 1 步：建立任务覆盖清单和执行计划
 
-```bash
-python "$SKILL_DIR/scripts/contract.py" extract --case /input/case.json
-python "$SKILL_DIR/scripts/contract.py" init --case /input/case.json --out /app/output/result.json
-```
+先逐项列出：
 
-实际读取 `/input/case.json`、`/input/task.md`、数据字典、`environment/resources.yaml` 和真实数据文件。列名不是字段语义的证据。
-
-建立任务覆盖清单，逐项列出：
-
-1. `task.md` 要求的分析、筛选、统计和面板；
-2. `case.json` 的每个 `deliverables` 文件及其精确名称；
+1. `task.md` 要求的分析、筛选、统计、查询和面板；
+2. `case.json` 的每个 `deliverables` 文件及精确名称；
 3. `output_contract` 的每个字段、嵌套字段和类型。
 
-**完成全部清单才是目标。** 预算不足时保留当前成果并标为 `partial`，不能用“一张图”冒充完整交付。
+复制 `templates/case-plan.json` 到 `/app/work/case_plan.json`，根据真实任务和数据填写：
 
-### 第 2 步：审计数据口径，默认不删行
+- `figures`：每张图的输入、类型、变量、单位、误差线和输出基名；
+- `tables`：分组统计表或原样分析表；
+- `queries`：只读 SQLite SELECT/WITH 查询；
+- `result`：契约要求的结果、证据定位、限制和置信度；
+- `visual_review`：初始必须为 `passed=false`。
+
+**完成全部清单才是目标。** 一张图只能是失败降级，不能冒充完整交付。
+
+### 第 2 步：一次运行生成全部产物
 
 ```bash
-python "$SKILL_DIR/scripts/data_audit.py" --input <数据文件> --out /app/output/evidence/audit.json \
-    --cleaned /app/work/analysis_table.csv --changelog /app/output/evidence/change-log.csv
-# SQLite 加 --table <表名>
+python "$SKILL_DIR/scripts/run_case.py" \
+  --case /input/case.json --plan /app/work/case_plan.json \
+  --output /app/output --work /app/work
 ```
 
-默认 `duplicate_policy=retain`，`analysis_table.csv` 保留所有原始行。只有明确授权时才追加 `--deduplicate`；变更日志会保存被删行的完整原值。若采用其他清洗规则，必须在 `change_records` 中写明规则、前后值和影响。
+`run_case.py` 自动完成：
 
-审计至少确认：行列数、字段类型、缺失 token、零计数、重复行、1.5×IQR 异常值、类别基数。异常值只标记，不自动删除。
+1. 立即写出 `status=partial` 的 `/app/output/result.json`；
+2. 对每个输入执行数据审计，默认保留所有重复测量；
+3. 批量生成所有计划图件、统计表和只读查询结果；
+4. 每完成一个产物就更新结果和失败台账；
+5. 从原始输入独立复算绘图行、分组统计和相关系数；
+6. 检查实际 SVG 标目、PNG 分辨率、契约字段和全部 deliverables；
+7. 写出真实耗时、产物数量和失败状态等运行记录。
 
-### 第 3 步：根据任务选择图型与变量映射
+生成的核心证据位于：
 
-| 数据结构 × 目的 | 推荐 `render_figure.py --kind` | 避免 |
+```text
+/app/output/
+├── result.json
+├── <任务声明的图件、表格和查询结果>
+└── evidence/
+    ├── execution_plan.json
+    ├── audit_*.json
+    ├── change-log_*.csv
+    ├── figure_verification.json
+    ├── contract_verification.json
+    └── run_metrics.json
+```
+
+每个图件基名还自动生成 `.pdf/.svg/.png`、`.caption.txt`、`.stats.json`、`.plot_data.csv`、`.manifest.json`、`.reproduce.json`、`.plot.py` 和 `.qa.json`。
+
+### 第 3 步：根据实际统计完善结果并逐图目检
+
+读取生成的统计、图注和 `result.json`，修正计划中尚未完成或与计算不一致的 `result` 字段。所有数字必须来自实际产物，不能手工估计。
+
+实际打开每张最终 PNG，在目标物理尺寸检查：
+
+- 标目、刻度、单位、图例和面板编号是否完整；
+- 文字是否重叠，图例是否遮挡数据；
+- 灰度下系列是否可区分，中文是否乱码；
+- 误差线、显著性标记和色标是否与统计文件一致。
+
+**只有实际完成目检后**，才把计划中的 `visual_review.passed` 设为 `true`，并在 `notes` 记录检查范围。然后无需重画，直接收尾：
+
+```bash
+python "$SKILL_DIR/scripts/run_case.py" \
+  --case /input/case.json --plan /app/work/case_plan.json \
+  --output /app/output --work /app/work --verify-only
+```
+
+只有契约、独立复核、导出 QA 和目检全部通过，状态才为 `ok`。否则保留 `partial` 并在 `limitations` 写明缺项。
+
+## 2. 图型与统计口径
+
+| 数据结构 × 目的 | 推荐 `kind` | 避免 |
 |---|---|---|
 | 连续变量分布 | `histogram` | 饼图、把连续值当无序类别 |
-| 连续 × 连续关系 | `scatter`，必要时 `--regression` | 用柱图破坏配对关系 |
+| 连续 × 连续关系 | `scatter`，任务需要时加 `regression` | 用柱图破坏配对关系 |
 | 类别 × 连续分布 | `box` 或 `violin`，保留原始点 | 只画均值掩盖分布 |
-| 类别 × 连续均值比较 | `bar --error sd|sem|ci95` | 饼图、未声明误差线 |
-| 多变量相关 | `heatmap --method pearson|spearman` | 无范围说明的颜色映射 |
+| 类别 × 连续均值比较 | `bar`，显式 `error=sd|sem|ci95` | 饼图、未声明误差线 |
+| 多变量相关 | `heatmap`，明确 `method` | 无范围说明的颜色映射 |
 
-选型必须同时记录推荐理由和被排除图型的原因。类别过多时分面、筛选或合并，并说明规则；不要硬塞进单面板。PCA、模型拟合、显著性检验不是默认步骤，只有任务明确要求时才做。
+- 比较量级优先位置与长度；时间序列用折线而非并列柱。
+- 柱状图包含零基线；截断或对数变换必须在标目和图注中声明。
+- 分组散点同时使用颜色和形状；不能只依赖颜色。
+- 类别过多时分面、筛选或合并，并记录规则，不硬塞进单面板。
+- 误差线写明 SD、SEM 或 95% CI 及各组 n；n<2 不估计离散度。
+- 单栏约 88–89 mm、双栏约 180 mm；字号通常 ≥7 pt，线宽 ≥0.5 pt。
+- PCA、模型拟合和显著性检验不是默认步骤；只有任务明确要求时才执行。
 
-### 第 4 步：一次命令生成图件及全部证据
-
-```bash
-python "$SKILL_DIR/scripts/render_figure.py" \
-    --data /app/work/analysis_table.csv --kind box \
-    --x <类别列> --y <数值列> --y-unit <单位> \
-    --out /app/output/<图件基名>
-```
-
-每个 `<图件基名>` 自动生成：
-
-- `<基名>.pdf/.svg/.png`：矢量图及 ≥300 dpi 位图；
-- `<基名>.caption.txt`：独立可读图注；
-- `<基名>.stats.json`：输入行数、实际绘图行数、排除原因、统计量和软件版本；
-- `<基名>.plot_data.csv`：实际用于绘图的行与值；
-- `<基名>.manifest.json`：变量、单位、颜色、误差线、显著性和色标口径；
-- `<基名>.reproduce.json` 与 `<基名>.plot.py`：复现配置和可执行绘图入口；
-- `<基名>.qa.json`：真实导出文件及分辨率检查。
-
-常用接口：
+需要额外统计时：
 
 ```bash
-# 分布
-python "$SKILL_DIR/scripts/render_figure.py" --data <表> --kind histogram \
-    --column <数值列> --x-unit <单位> --out /app/output/distribution
-# 分组均值，SD 误差线并叠加原始点
-python "$SKILL_DIR/scripts/render_figure.py" --data <表> --kind bar \
-    --x <类别列> --y <数值列> --error sd --out /app/output/group_means
-# 相关矩阵
-python "$SKILL_DIR/scripts/render_figure.py" --data <表> --kind heatmap \
-    --columns <列1,列2,列3> --method pearson --out /app/output/correlation
+python "$SKILL_DIR/scripts/stats_helper.py" summarize \
+  --data /app/work/analysis_01.csv --column <数值列> --group <类别列> \
+  --test none --out /app/output/evidence/stats.json
 ```
 
-需要显著性或其他统计时，显式调用：
+仅在任务要求且设计适用时将 `--test none` 改为 `welch|student|mannwhitney|kruskal`。多组 omnibus 检验不能自动生成未校正的两两显著性标记。
 
-```bash
-python "$SKILL_DIR/scripts/stats_helper.py" summarize --data /app/work/analysis_table.csv \
-    --column <数值列> --group <类别列> --test none --out /app/output/evidence/stats.json
-# 只有任务要求且设计适用时，才将 --test none 改为 welch/student/mannwhitney/kruskal
-```
+## 3. 自定义图件与异常处理
 
-p 值必须配效应量和区间；多组 omnibus 检验不能自动生成未校正的两两显著性标记。
+需要六类之外的图时，可编写实际绘图脚本并复用 `vizlib.py` 的样式与导出 helper；使用 `figure_contract.py` 和 `figure_qa.py` 做自定义图件检查。自定义产物同样必须进入执行计划和交付清单。
 
-### 第 5 步：补齐全部交付物并更新 result.json
-
-- 将清洗表、统计表、查询结果和其他 deliverables 写到 `case.json` 指定的精确路径。
-- 将最终审计、变更日志、额外统计和版本信息放入 `/app/output/evidence/`。
-- 图件、绘图代码、图注和统计数据必须留在 `/app/output`，不能只留在 `/app/work`。
-- 每完成一个交付物就更新 `/app/output/result.json`；`sources` 指向真实输入，`evidence_map` 指向具体文件与行列/面板。
-- 若某项未完成，在 `limitations` 和 `uncertainty` 中写明缺项及原因，`status=partial`。
-
-### 第 6 步：严格验收并做目标尺寸目检
-
-```bash
-python "$SKILL_DIR/scripts/contract.py" verify \
-    --case /input/case.json --result /app/output/result.json --output-dir /app/output
-```
-
-`verify` 检查嵌套契约、数组元素、字段类型、枚举，以及所有 deliverables 的存在性、非空和基本格式。任何失败都要修复或转为诚实的 `partial`。
-
-最后在目标物理尺寸检查 PNG：文字不重叠、图例不遮挡数据、刻度与单位可读、灰度下系列可区分、中文无乱码。自动 QA 通过不等于完成目检。
-
-## 2. 图件规范
-
-- 比较量级优先位置与长度，不用角度或面积夸大差异；时间序列用折线而非并列柱。
-- 柱状图包含零基线；确需截断时在图注声明。对数轴在标目和图注中明确写出。
-- 颜色使用 Okabe-Ito；分组散点同时用形状编码，不能只依赖颜色。
-- 坐标轴标目包含变量名与已知单位；图例说明系列，色标说明范围和统计量。
-- 误差线必须写明 SD、SEM 或 95% CI 及各组 n；n<2 不估计离散度。
-- 单栏约 88–89 mm、双栏约 180 mm；最终字号通常 ≥7 pt，线宽 ≥0.5 pt。
-- 多面板按 (a)(b)(c) 编号；直接比较的面板保持同刻度、同单位、同配色。
-
-## 3. 异常处理
-
-- 字段缺失、SQLite 表不存在、无数值可画、类别超过上限：工具返回非零并说明原因；不得改用臆测字段。
-- 缺失组标签、非数值和非有限值：在统计文件中报告排除数量，不静默丢弃。
-- 字体、权限或导出失败：保留已生成文件，记录失败步骤和缺失格式。
-- 自检脚本只验证工具行为，不能替代正式案例的正确性判断。
+- 字段缺失、SQLite 表不存在、无数值可画、类别超过上限：返回错误并保留其他已完成产物。
+- 缺失组标签、非数值和非有限值：在统计文件中报告排除数量。
+- 去重未提供授权依据：拒绝执行去重。
+- 查询不是 SELECT/WITH 或含写入操作：拒绝执行。
+- 字体、权限或导出失败：保留已有成果，记录失败步骤和缺失格式。
+- 自测只证明工具行为，不能替代正式案例的正确性与完整性判断。
 
 ## 4. 最小调用示例（合成，非正式答案）
 
-`examples/` 使用合成 case id `SYNTHETIC-EXAMPLE-0001`。每组三个原始重复测量，催化剂量为空，正确结果写 `not reported`，不估计缺失值。
+`examples/` 使用合成 case id `SYNTHETIC-EXAMPLE-0001`，每组三个原始重复测量，催化剂量为空。示例计划、示意 JSON/CSV/图注均标明为合成接口示例。
 
 ```bash
 SKILL_DIR=/skills/weekly-skill
-bash "$SKILL_DIR/examples/run_demo.sh" /tmp/visualization-demo
-python "$SKILL_DIR/scripts/contract.py" verify \
-    --case "$SKILL_DIR/examples/case.json" \
-    --result /tmp/visualization-demo/result.json \
-    --output-dir /tmp/visualization-demo
+bash "$SKILL_DIR/examples/run_demo.sh"
 ```
 
-该示例真实生成图件、统计、图注和 CSV；生成物是接口演示，不是正式案例结果。示意 JSON/图注见 `examples/sample-output/`。
+该命令真实生成图件、统计表、图注和证据。由于示例不代替目检，首次运行结果为 `partial`；检查生成的 PNG 后，可设置计划中的 `visual_review.passed=true` 并用 `--verify-only` 收尾。运行生成的二进制图件不是提交包中的预制结果。
 
-## 5. 资源与依赖
+## 5. 资源、依赖与维护
 
 | 资源 | 用途 |
 |---|---|
-| `scripts/render_figure.py` | 六类真实图件及图注、统计、绘图数据、复现和 QA 一体化生成 |
-| `scripts/contract.py` | 初始化 partial 结果、生成骨架、递归校验契约和 deliverables |
+| `scripts/run_case.py` | 计划驱动的一键编排、逐产物更新、最终状态控制与运行记录 |
+| `scripts/render_figure.py` | 六类真实图件及图注、统计、绘图数据、复现和 QA |
+| `scripts/verify_case.py` | 从原始数据独立复核绘图行、统计、SVG 标目和 PNG 分辨率 |
+| `scripts/contract.py` | 初始化 partial、递归契约校验和全部 deliverables 检查 |
 | `scripts/data_audit.py` | 数据审计；默认保留重复测量，显式授权才去重 |
-| `scripts/stats_helper.py` | 描述统计、排除台账及显式请求的假设检验 |
-| `scripts/vizlib.py` | 配色、样式、尺寸、导出、图注和坐标轴 helper |
-| `scripts/figure_contract.py` | 自定义图件的 manifest 完整性及声明值核对 |
-| `scripts/figure_qa.py` | 自定义图件导出后的文件、分辨率、字体和占位符检查 |
-| `scripts/gain_check.py` | 可选弱溯源启发式；不作为质量或分数的替代证据 |
-| `tests/self_test.py` | 确定性自测与负例对照 |
-| `templates/`、`examples/` | 空白/合成模板与可运行接口示例 |
+| `scripts/stats_helper.py` | 描述统计、排除台账和显式请求的假设检验 |
+| `scripts/vizlib.py` | 配色、样式、物理尺寸、导出、图注和坐标轴 helper |
+| `scripts/figure_contract.py` | 自定义图件 manifest 与声明值核对 |
+| `scripts/figure_qa.py` | 自定义图件的文件、分辨率、字体和占位符检查 |
+| `scripts/gain_check.py` | 可选弱溯源启发式，不替代质量或平台对照证据 |
+| `templates/` | 空白执行计划、图件契约、变更日志和结果模板 |
+| `examples/` | 可运行的合成端到端示例 |
+| `tests/self_test.py` | 确定性自测、负例、编排、SQLite 查询和篡改检测 |
 
 运行环境：Python 3.10+；`numpy`、`pandas`、`matplotlib`、`scipy` 由平台 `scientific-python` 工具链提供。`contract.py`、`figure_contract.py`、`gain_check.py` 仅使用标准库；`figure_qa.py` 复用 `vizlib.py` 的图像几何 helper。无网络、无额外安装、无个人文件依赖。
 
-维护后运行：
+维护后执行：
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python "$SKILL_DIR/tests/self_test.py"
-bash "$SKILL_DIR/examples/run_demo.sh" /tmp/visualization-demo
+bash "$SKILL_DIR/examples/run_demo.sh"
 ```
