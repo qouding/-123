@@ -1,0 +1,42 @@
+{
+  "_comment": "run_case.py 空白执行计划。由 Agent 根据实际 task.md、case.json、数据字典和真实文件填写；不得填入预制答案。",
+  "case_id": "",
+  "sources": [],
+  "figures": [
+    {
+      "name": "figure_base_without_extension",
+      "data": "relative/or/absolute/input.csv",
+      "kind": "histogram|scatter|box|violin|bar|heatmap",
+      "column": "numeric_column_for_histogram",
+      "x": "x_or_group_column",
+      "y": "numeric_y_column",
+      "group": "optional_scatter_group",
+      "columns": "a,b,c_for_heatmap",
+      "error": "none|sd|sem|ci95",
+      "x_unit": "",
+      "y_unit": "",
+      "deduplicate": false,
+      "duplicate_authorization": ""
+    }
+  ],
+  "tables": [
+    {
+      "name": "summary.csv",
+      "data": "input.csv",
+      "operation": "group_summary|copy_table",
+      "group": "group_column",
+      "value": "numeric_column"
+    }
+  ],
+  "queries": [
+    {
+      "name": "query.csv",
+      "data": "input.sqlite",
+      "sql": "SELECT ... FROM ..."
+    }
+  ],
+  "result": {},
+  "uncertainty": [],
+  "change_records": [],
+  "visual_review": {"passed": false, "notes": "Set passed=true only after actually inspecting every final PNG at target size."}
+}
