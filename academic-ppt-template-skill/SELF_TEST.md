@@ -1,17 +1,19 @@
 # 合成回归自测记录
 
-## 范围与结论
+## 范围与当前结果
 
-2026-12-13 UTC 在本地隔离目录运行 `tests/smoke_test.py`，**20/20 项检查通过**。所有论文式文本、数值、图和模板均由测试脚本现场生成，名称含 `synthetic`，不来自组织方固定案例。通过表示接口和故障门禁按预期工作，不表示科研内容正确、相对基础 Agent 有定量提升或获得特定正式分数。
+2026-12-14 UTC 在隔离临时目录运行当前 `tests/smoke_test.py`。实际 `/tmp/ppt-skill-final-v3/self_test_report.json` 记录 **`status=passed`、`check_count=38`、`passed_checks=38`、`error=null`**，起止时间为 `2026-12-14T03:14:40.469826+00:00` 至 `2026-12-14T03:14:55.623502+00:00`，Python 3.12.4。该实际报告及其生成的 PPTX/PDF/PNG 等文件未混入提交包。
 
-## 真实执行环境与命令
+38 项通过表示接口与预期正/负向门禁在该合成环境中执行成功，**不表示真实科研内容正确、相对基础 Agent 有定量提升或已获得任何官方分数**。论文式文本、数值、图、PPTX 和模板均由测试现场合成，名称含 `synthetic`，不来自组织方固定案例。完整逐项名称见 [`references/selftest-schema.md`](references/selftest-schema.md)。
 
-- Python 3.12.4
-- `python-pptx 1.0.2`
-- Pillow 12.2.0
-- LibreOffice 24.2.7.2
-- Poppler 24.02.0（`pdfinfo`、`pdftotext`、`pdftoppm`、`pdffonts`）
-- Linux 沙箱，测试总耗时约 10.7 秒；该时间不构成正式案例效率对照
+本次覆盖：
+
+- 模板示例排除、原位重排、不同母版 A→B 重建、逐对象源图片导出和错误模板/无 path 模板要求拒绝；
+- 原生可编辑 table/chart、每个实际对象的 shape-id/type/review 对账及漏登记原生对象拒绝；
+- 文本图冲突、最小字号溢出、图片拉伸、stale hash、非法 evidence 的显式失败；
+- LibreOffice/Poppler 真实导出、失败时旧产物失效、源 PDF 引文/页码匹配和源区域裁切；
+- early partial、success 防覆盖、缺失/损坏报告拒绝，以及点路径合同和对象数组 messages；
+- **pending 视觉复核在 review validate 和最终 check_result 两层均被拒绝**。
 
 复跑命令：
 
@@ -20,37 +22,19 @@ python -m pip install -r requirements.txt
 PYTHONDONTWRITEBYTECODE=1 python tests/smoke_test.py --work-dir /tmp/academic-ppt-skill-test
 ```
 
-测试会保留合成输入、PPTX、PDF、逐页 PNG 和 `self_test_report.json`。LibreOffice 与 Poppler 必须可用；不可用时本自测的完整闭环项目会失败，实际 Skill 运行则应按文档交付 `partial`，二者语义不同。
+复跑依赖本机实际的 LibreOffice、Poppler 和 Python 包。重新运行后须读取新报告，不能用本文计数替代执行。
 
-## 通过的检查
+## 真实正向成功另行验证
 
-| 类别 | 检查项 | 实际期望与结果 |
-|---|---|---|
-| 输入 | 文件清点、SHA-256、PDF 分页文本、母版/版式清单 | 正常生成 JSON 报告 |
-| 模板新建 | 含 3 个示例页的基础 PPTX + 2 页规格 | 示例页被移除，保留 2 个新页，指定母版/版式可重开 |
-| 图文模式 | `takeaway` 同时含 bullets、takeaway 与图 | 正文实际存在于 PPTX，未被静默丢弃 |
-| 结构审计 | 新建 PPTX 的页数、证据、图比例、哈希与版式 | `pass`，0 错误、0 警告 |
-| 起始稿适配 | 原第 2、1 页反向排列，删除未指定第 3 页 | 实际页序与规格一致，证据映射随最终页号更新，审计通过 |
-| 无占位符标题 | Blank 版式仅有可编辑 `Title-*` 标题 | 不把标题误当正文，纯导航页可合理无科学证据 |
-| 内容冲突 | `layout_mode=text` 但图数组非空 | 构建返回 2，状态 `partial`，报告“cannot be placed”，不静默丢图 |
-| 文本容量 | 达到最小字号仍明显无法容纳 | 构建返回 2，状态 `partial`，记录未解决溢出 |
-| 原生对象 | 无证据的原生表格结果页 | 审计返回 2，识别 `missing_slide_evidence`，不当作空白页 |
-| 图片与版本 | 人为把图拉伸为正方形，并沿用旧证据哈希 | 审计返回 2，检出 `picture_aspect_ratio` 和 `stale_evidence_map` |
-| 异常证据 | 顶层是 JSON 数组而不是对象 | 审计返回 2，仍生成失败报告，无未处理 traceback |
-| 实际渲染 | 2 页 PPTX 经 LibreOffice→PDF→PNG | 生成 2 页 PDF、2 张 PNG 和联系表，状态 `rendered` |
-| 失败恢复 | 在同一输出目录以不存在的 PPTX 重跑渲染 | 返回 2，本轮报告为 `failed`，旧 PDF/PNG 不保留为本轮成功产物 |
-| 结果合同 | 含 `case_id`、全部必需字段、实际 PPTX/PDF/PNG 与报告 | `valid`，产物存在，三份报告状态及 PPTX 哈希一致 |
-| 严格成功门禁 | 缺失三份报告或把审计报告改坏 | 均返回 2，不能以 `success` 通过；恢复报告后再次通过 |
+smoke 不自动看图；预期拒绝 pending 与最终正向成功发生在不同阶段。当前版本另行验证了受控恢复的原位 pipeline：early result 存在而 run state 缺失时可恢复，首轮机械流程以 evidence pass 和真实 PDF/PNG 输出停在 partial。主代理实际打开联系表和两张全分辨率 PNG，填写逐页具体观察和六项检查，无问题页明确使用 `release_recommendation="release"`。随后以相同绝对 deadline 运行 `--resume-after-review`，其 `/tmp/ppt-v3-inplace/output/result_validation.json` 为 **valid、0 errors、0 warnings**，合成 result 才保留 success。
 
-## 渲染检查
+跨模板迁移页和原生图表页也已实际渲染查看。工具本身不会检查像素或建立语义蕴涵；运行者必须对当前 PPTX 重新执行相同事实核验，不能复制这些旧临时目录中的复核记录。smoke 中的负向条目反映各检查当时的返回码，之后真实成功重写同路径报告时需按时间顺序理解。
 
-除自动页数、标题文本和尺寸检查外，另查看了本次成功渲染的 `contact_sheet.png` 与结果页 `slide-002.png`。两页顺序正确；结果页标题、takeaway、正文、合成图、坐标刻度及图注可见，未见文本截断、对象重叠或图片拉伸。该观察只针对本次合成图，不能外推到其他字体、复杂 SmartArt 或正式论文模板。
-
-## 未覆盖或不能由本测试证明的事项
+## 未覆盖事项
 
 - 组织方三个固定案例的科学正确性、实际使用增益和最终评分；
-- PowerPoint 原生应用与 LibreOffice 在所有动画、SmartArt、OLE 和专有字体上的完全一致；
-- 所有自定义 JSON Schema 方言、多母版极复杂占位符组合和超大文稿的资源边界；
-- 真实论文阅读、图表裁切决策和逐页科学证据判断。这些仍由 Agent 在实际案例上完成并接受验证。
+- PowerPoint 与 LibreOffice 对动画、SmartArt/OLE、专有公式及商业字体的完全一致；
+- 任意自定义 JSON Schema 方言、极端复杂母版和全部科学数据格式；
+- 真实论文理解、扫描件语义阅读、裁切合理性和任意模板的视觉质量。
 
-测试脚本本身保留完整命令、返回码和输出摘要，便于修改后复核。提交包不包含测试生成的二进制 PPTX/PDF/PNG，以遵守“提交只收文本类文件”的要求。
+真实案例上未完成上述核验时，保持 `partial` 并记录具体限制。完整成功门槛见 [`references/result-json.md`](references/result-json.md)，预算见 [`references/artifact-budget.md`](references/artifact-budget.md)。

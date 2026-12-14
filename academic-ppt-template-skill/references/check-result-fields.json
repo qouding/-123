@@ -1,0 +1,26 @@
+{
+  "example_only": true,
+  "example_note": "Compact synthetic contract/path example, not an organizer case and not a successful result. Paths below are interface examples only; list a path in a real result only after that file exists inside the actual output root. Status remains partial until every current-case contract and success gate passes.",
+  "case_id": "synthetic-check-result-shape",
+  "status": "partial",
+  "primary_output": "/app/output/presentation.pptx",
+  "evidence": "/app/output/build/evidence_map.json",
+  "artifacts": {
+    "pptx": "/app/output/presentation.pptx",
+    "pdf": "/app/output/rendered/presentation.pdf",
+    "png_dir": "/app/output/rendered/slides",
+    "evidence_map": "/app/output/build/evidence_map.json",
+    "audit": "/app/output/build/audit.json",
+    "evidence_verification": "/app/output/build/evidence_verification.json",
+    "render_report": "/app/output/rendered/render_report.json",
+    "visual_review_manifest": "/app/output/review/slide_reviews.json",
+    "visual_review_validation": "/app/output/review/review_validation.json"
+  },
+  "sources": [],
+  "uncertainties": [
+    "Synthetic schema example: no artifacts were generated and no review was performed."
+  ],
+  "changes": [
+    "No runtime change; field/path illustration only."
+  ]
+}

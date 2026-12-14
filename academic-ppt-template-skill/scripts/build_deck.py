@@ -16,6 +16,8 @@ from typing import Any, Iterable
 try:
     import pptx
     from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
     from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
@@ -145,6 +147,40 @@ def find_body(slide: Any, body_index: int = 0) -> Any | None:
 def remove_shape(shape: Any) -> None:
     element = shape._element
     element.getparent().remove(element)
+
+
+def replace_slide_content(slide: Any, page: dict[str, Any], position: int, changes: list[dict[str, Any]]) -> str:
+    """Remove unretained content objects before rebuilding an in-place source page.
+
+    Title/subtitle and one body placeholder remain as editable template anchors.
+    Any other object—including an old picture, textbox, table or group—must be
+    explicitly retained by shape id. Slide-master decoration is unaffected.
+    """
+    previous_notes = get_notes(slide)
+    retained = set(page.get("retain_shape_ids", []))
+    title = find_title(slide)
+    if title is not None:
+        retained.add(title.shape_id)
+    subtitle = find_placeholder(slide, {PP_PLACEHOLDER.SUBTITLE})
+    if subtitle is not None:
+        retained.add(subtitle.shape_id)
+    body = find_body(slide, int(page.get("body_placeholder_index", 0)))
+    if body is not None:
+        retained.add(body.shape_id)
+    for shape in list(slide.shapes):
+        if shape.shape_id in retained:
+            if shape.shape_id in set(page.get("retain_shape_ids", [])):
+                changes.append({"position": position, "action": "retain_shape", "shape_id": shape.shape_id, "name": shape.name})
+            continue
+        changes.append({
+            "position": position,
+            "action": "remove_unretained_shape_for_replace",
+            "shape_id": shape.shape_id,
+            "name": shape.name,
+            "shape_type": str(shape.shape_type),
+        })
+        remove_shape(shape)
+    return previous_notes
 
 
 def set_alt_text(shape: Any, text: str | None) -> None:
@@ -323,6 +359,76 @@ def add_figure_contain(slide: Any, path: Path, box: tuple[int, int, int, int], f
     return picture
 
 
+def add_native_table(slide: Any, item: dict[str, Any], box: tuple[int, int, int, int]) -> tuple[Any, dict[str, Any]]:
+    left, top, width, height = box
+    columns = [str(value) for value in item.get("columns", [])]
+    rows = item.get("rows", [])
+    if len(columns) < 1 or not isinstance(rows, list) or not rows:
+        raise ValueError("Native table requires columns and at least one data row")
+    if not all(isinstance(row, list) and len(row) == len(columns) for row in rows):
+        raise ValueError("Every native table row must match the columns length")
+    frame = slide.shapes.add_table(len(rows) + 1, len(columns), left, top, width, height)
+    table = frame.table
+    requested_widths = item.get("column_width_ratios")
+    ratios = requested_widths if isinstance(requested_widths, list) and len(requested_widths) == len(columns) else [1.0] * len(columns)
+    total_ratio = sum(float(value) for value in ratios)
+    if total_ratio <= 0:
+        raise ValueError("Table column width ratios must be positive")
+    for index, ratio in enumerate(ratios):
+        table.columns[index].width = int(width * float(ratio) / total_ratio)
+    table.first_row = True
+    values = [columns, *rows]
+    for row_index, row_values in enumerate(values):
+        for column_index, value in enumerate(row_values):
+            cell = table.cell(row_index, column_index)
+            cell.text = str(value)
+            cell.margin_left = cell.margin_right = Inches(0.05)
+            cell.margin_top = cell.margin_bottom = Inches(0.03)
+            for paragraph in cell.text_frame.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(float(item.get("font_pt", 13)))
+                    if row_index == 0:
+                        run.font.bold = True
+    return frame, {"kind": "table", "columns": columns, "rows": rows}
+
+
+def add_native_chart(slide: Any, item: dict[str, Any], box: tuple[int, int, int, int]) -> tuple[Any, dict[str, Any]]:
+    left, top, width, height = box
+    categories = item.get("categories")
+    series = item.get("series")
+    if not isinstance(categories, list) or len(categories) < 1 or not isinstance(series, list) or not series:
+        raise ValueError("Native chart requires categories and at least one series")
+    data = CategoryChartData()
+    data.categories = [str(value) for value in categories]
+    for dataset in series:
+        if not isinstance(dataset, dict) or not isinstance(dataset.get("values"), list) or len(dataset["values"]) != len(categories):
+            raise ValueError("Each chart series must have one value per category")
+        values = dataset["values"]
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in values):
+            raise ValueError("Chart values must be finite source-supported numbers")
+        data.add_series(str(dataset.get("name", "Series")), values)
+    chart_types = {
+        "line": XL_CHART_TYPE.LINE,
+        "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
+        "bar": XL_CHART_TYPE.BAR_CLUSTERED,
+        "pie": XL_CHART_TYPE.PIE,
+    }
+    chart_type_name = str(item.get("chart_type", "line")).lower()
+    if chart_type_name not in chart_types:
+        raise ValueError(f"Unsupported native chart_type {chart_type_name!r}")
+    frame = slide.shapes.add_chart(chart_types[chart_type_name], left, top, width, height, data)
+    chart = frame.chart
+    chart.has_legend = bool(item.get("show_legend", len(series) > 1))
+    if chart.has_legend:
+        chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+        chart.legend.include_in_layout = False
+    try:
+        chart.font.size = Pt(float(item.get("font_pt", 11)))
+    except Exception:
+        pass
+    return frame, {"kind": "chart", "chart_type": chart_type_name, "categories": categories, "series": series}
+
+
 def set_notes(slide: Any, text: str) -> None:
     notes_frame = slide.notes_slide.notes_text_frame
     if notes_frame is None:
@@ -435,6 +541,9 @@ def main() -> int:
             slide = prs.slides.add_slide(layout)
             changes.append({"position": position, "action": "append_from_layout", "layout": layout_identity(prs, layout)})
 
+        previous_notes = get_notes(slide) if source_number is not None else ""
+        if source_number is not None and (action == "replace" or page.get("replace_content", False)):
+            previous_notes = replace_slide_content(slide, page, position, changes)
         for shape_id in page.get("remove_shape_ids", []):
             match = next((shape for shape in slide.shapes if shape.shape_id == shape_id), None)
             if match is None:
@@ -487,7 +596,11 @@ def main() -> int:
                 pass
 
         left, top, width, height = content_region(slide, prs, body, takeaway_height)
-        figures = page.get("figures", []) or []
+        figures = [dict(figure) for figure in (page.get("figures", []) or [])]
+        for table in page.get("tables", []) or []:
+            figures.append({**dict(table), "kind": "table"})
+        for chart in page.get("charts", []) or []:
+            figures.append({**dict(chart), "kind": "chart"})
         mode = page.get("layout_mode", "text_figure" if figures and bullets else "figure" if figures else "text")
         allowed_modes = {"text", "figure", "text_figure", "two_figures", "takeaway"}
         if mode not in allowed_modes:
@@ -541,27 +654,40 @@ def main() -> int:
                 cell_top = figure_box[1] + row * (cell_height + gap)
                 caption = str(figure.get("caption", ""))
                 caption_height = Inches(0.38) if caption else 0
-                figure_path = Path(figure.get("path", ""))
-                if not figure_path.is_absolute():
-                    figure_path = spec_dir / figure_path
-                figure_path = figure_path.resolve()
+                kind = figure.get("kind", "figure")
                 figure_record = {
-                    "path": str(figure_path),
+                    "kind": kind,
                     "caption": caption,
                     "source": figure.get("source"),
-                    "fit": figure.get("fit", "contain"),
+                    "fit": figure.get("fit", "contain") if kind == "figure" else None,
+                    "native_visual_review": figure.get("native_visual_review"),
                 }
                 try:
-                    if not figure_path.is_file():
-                        raise FileNotFoundError(f"Figure not found: {figure_path}")
-                    picture = add_figure_contain(
-                        slide,
-                        figure_path,
-                        (cell_left, cell_top, cell_width, max(Inches(0.35), cell_height - caption_height)),
-                        figure.get("fit", "contain"),
-                        figure.get("alt_text") or caption,
-                    )
-                    figure_record.update({"shape_id": picture.shape_id, "sha256": sha256_file(figure_path), "status": "inserted"})
+                    visual_box = (cell_left, cell_top, cell_width, max(Inches(0.35), cell_height - caption_height))
+                    if kind == "table":
+                        visual_shape, visual_data = add_native_table(slide, figure, visual_box)
+                        figure_record.update(visual_data)
+                    elif kind == "chart":
+                        visual_shape, visual_data = add_native_chart(slide, figure, visual_box)
+                        figure_record.update(visual_data)
+                    elif kind == "figure":
+                        figure_path = Path(figure.get("path", ""))
+                        if not figure_path.is_absolute():
+                            figure_path = spec_dir / figure_path
+                        figure_path = figure_path.resolve()
+                        if not figure_path.is_file():
+                            raise FileNotFoundError(f"Figure not found: {figure_path}")
+                        visual_shape = add_figure_contain(
+                            slide,
+                            figure_path,
+                            visual_box,
+                            figure.get("fit", "contain"),
+                            figure.get("alt_text") or caption,
+                        )
+                        figure_record.update({"path": str(figure_path), "sha256": sha256_file(figure_path)})
+                    else:
+                        raise ValueError(f"Unsupported visual kind {kind!r}")
+                    figure_record.update({"shape_id": visual_shape.shape_id, "status": "inserted"})
                     if caption:
                         caption_shape = add_textbox(slide, cell_left, cell_top + cell_height - caption_height, cell_width, caption_height, caption, float(figure.get("caption_font_pt", 11)))
                         caption_shape.name = f"FigureCaption-{position:02d}-{figure_index + 1:02d}"
@@ -580,6 +706,8 @@ def main() -> int:
             note_sections.append(f"Planned duration: {duration} seconds")
         if notes:
             note_sections.append(notes)
+        if previous_notes and page.get("preserve_source_notes", True):
+            note_sections.append("Original source-deck notes (retained for review):\n" + previous_notes)
         if evidence:
             note_sections.append("Evidence: " + "; ".join(str(item.get("claim_id", "unlabelled")) for item in evidence))
         if uncertainties:
@@ -587,6 +715,8 @@ def main() -> int:
         try:
             if note_sections:
                 set_notes(slide, "\n\n".join(note_sections))
+            elif source_number is not None and previous_notes and not page.get("preserve_source_notes", True):
+                set_notes(slide, "")
         except Exception as exc:
             errors.append(f"Slide {position}: notes could not be written: {exc}")
 
@@ -607,6 +737,7 @@ def main() -> int:
                 "layout": layout_identity(prs, layout),
                 "takeaway": takeaway_text or None,
                 "bullets": bullets,
+                "mapped_existing_text": page.get("mapped_existing_text", []),
                 "figures": figure_records,
                 "evidence": evidence,
                 "uncertainties": uncertainties,
@@ -685,6 +816,7 @@ def main() -> int:
         "example_only": False,
         "case_id": spec.get("case_id"),
         "source_deck": {"path": str(base_path), "sha256": sha256_file(base_path), "role": "starting_deck" if args.starting_deck else "template"},
+        "target_template": {"path": str(base_path), "sha256": sha256_file(base_path), "role": "starting_deck_provides_target_template" if args.starting_deck and not args.template else "target_template"},
         "output_deck": {"path": str(output_path), "sha256": sha256_file(output_path)},
         "slide_count": actual,
         "slides": evidence_slides,
@@ -721,7 +853,8 @@ def main() -> int:
         if page["takeaway"]:
             markdown.extend([f"Takeaway: {page['takeaway']}", ""])
         for figure in page["figures"]:
-            markdown.append(f"- Figure: {figure['caption'] or figure['path']} — `{figure['status']}`")
+            visual_label = figure.get("caption") or figure.get("path") or f"native {figure.get('kind', 'figure')}"
+            markdown.append(f"- Visual: {visual_label} — `{figure['status']}`")
             if figure.get("source"):
                 markdown.append(f"  - Source: `{json.dumps(figure['source'], ensure_ascii=False)}`")
         for item in page["evidence"]:

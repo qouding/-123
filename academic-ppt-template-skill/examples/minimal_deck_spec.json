@@ -1,5 +1,6 @@
 {
   "example_only": true,
+  "example_note": "Synthetic interface shape only; no referenced source is bundled. build_deck.py refuses this file. Read the current case, inspect its actual sources/template, and create a new spec instead of copying values or attestations.",
   "case_id": "synthetic-interface-example",
   "slide_count": 2,
   "min_body_font_pt": 16,
@@ -11,30 +12,74 @@
       "layout_mode": "text",
       "title": "合成示例：证据化演示接口",
       "subtitle": "仅说明调用方式，不是正式案例答案",
-      "notes": "用约 20 秒说明本页为合成接口示例。",
+      "notes": "合成接口示例的封面备注。",
       "duration_sec": 20,
       "evidence": [],
       "uncertainties": []
     },
     {
       "layout": "Title and Content",
-      "layout_mode": "text_figure",
-      "title": "一条主张对应一个来源位置",
+      "layout_mode": "two_figures",
+      "title": "原生表格与图表逐项对应来源",
       "takeaway": "示例数值不构成科研结论。",
       "bullets": [
-        {"text": "合成测量值为 42.0 单位。", "claim_ids": ["EX-C1"], "level": 0},
-        {"text": "实际运行必须替换为原论文中的真实证据。", "claim_ids": [], "level": 0}
-      ],
-      "figures": [
         {
-          "path": "REPLACE_WITH_REAL_FIGURE.png",
-          "caption": "合成示例图（运行时必须替换）",
-          "alt_text": "合成示例图占位路径",
-          "fit": "contain",
-          "source": {"source_file": "synthetic-note.md", "page": 1, "section": "Example"}
+          "text": "合成测量值为 42.0 单位。",
+          "claim_ids": ["EX-C1"],
+          "level": 0
         }
       ],
-      "notes": "用约 40 秒说明图、主张和来源三者的映射；不要照读整页。",
+      "tables": [
+        {
+          "columns": ["Quantity", "Value"],
+          "rows": [["Synthetic measurement", "42.0 units"]],
+          "column_width_ratios": [2, 1],
+          "font_pt": 13,
+          "caption": "合成原生表格",
+          "source": {
+            "source_file": "synthetic-note.md",
+            "page": 1,
+            "section": "Synthetic example"
+          },
+          "native_visual_review": {
+            "reviewed": true,
+            "reviewer": "agent",
+            "source_supported": true
+          }
+        }
+      ],
+      "charts": [
+        {
+          "chart_type": "line",
+          "categories": ["Synthetic A", "Synthetic B"],
+          "series": [
+            {
+              "name": "Synthetic units",
+              "values": [40.0, 42.0]
+            }
+          ],
+          "show_legend": true,
+          "font_pt": 11,
+          "caption": "合成原生图表",
+          "source": {
+            "source_file": "synthetic-note.md",
+            "page": 1,
+            "section": "Synthetic example"
+          },
+          "native_visual_review": {
+            "reviewed": true,
+            "reviewer": "agent",
+            "source_supported": true
+          }
+        }
+      ],
+      "mapped_existing_text": [
+        "Quantity",
+        "Value",
+        "Synthetic measurement",
+        "42.0 units"
+      ],
+      "notes": "合成备注：说明表格每个单元格和图表每个系列都需要独立来源核对；实际运行时还必须查看本页真实 PNG。",
       "duration_sec": 40,
       "evidence": [
         {
@@ -42,13 +87,20 @@
           "claim": "合成测量值为 42.0 单位。",
           "source_file": "synthetic-note.md",
           "page": 1,
-          "section": "Example",
+          "section": "Synthetic example",
           "figure": null,
           "quote": "42.0 units (synthetic)",
-          "support_type": "synthetic_example"
+          "support_type": "synthetic_example",
+          "semantic_review": {
+            "status": "reviewed",
+            "reviewer": "agent",
+            "claim_supported": true
+          }
         }
       ],
-      "uncertainties": ["此页全部为接口示意，不具备科研事实含义。"]
+      "uncertainties": [
+        "此页全部为接口示意，不具备科研事实含义；reviewed 字段仅展示所需的记录形状，正式案例不得继承该 attestation。"
+      ]
     }
   ]
 }

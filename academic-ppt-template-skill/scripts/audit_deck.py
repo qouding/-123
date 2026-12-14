@@ -130,10 +130,31 @@ def title_shape(slide: Any) -> Any | None:
     )
 
 
+def all_template_layouts(prs: Any) -> list[Any]:
+    return [layout for master in prs.slide_masters for layout in master.slide_layouts]
+
+
+def layout_signature(layout: Any) -> dict[str, Any]:
+    """Identify a layout together with its inherited theme, not just its name."""
+    theme_hash = None
+    for relation in layout.slide_master.part.rels.values():
+        if relation.reltype.endswith("/theme"):
+            theme_hash = hashlib.sha256(relation.target_part.blob).hexdigest()
+            break
+    return {
+        "layout_name": layout.name,
+        "master_name": layout.slide_master.name,
+        "theme_sha256": theme_hash,
+        "placeholders": sorted((shape.placeholder_format.idx, str(shape.placeholder_format.type)) for shape in layout.placeholders),
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pptx", type=Path, required=True)
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--template", type=Path, help="Independent required target template for exact layout/theme comparison")
+    parser.add_argument("--requirements", type=Path, help="Independent run_requirements.json with case/slide-count/duration constraints")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--expected-slides", type=int)
     parser.add_argument("--minimum-body-pt", type=float, default=16.0)
@@ -175,6 +196,23 @@ def main() -> int:
         except Exception as exc:
             evidence = None
             issues.append(issue("error", "invalid_evidence_json", str(exc)))
+    requirements = None
+    if args.requirements:
+        try:
+            requirements = json.loads(args.requirements.read_text(encoding="utf-8"))
+            if not isinstance(requirements, dict):
+                raise TypeError("run_requirements.json must contain an object")
+            if expected is None:
+                expected_value = requirements.get("expected_slide_count")
+                if not isinstance(expected_value, int) or isinstance(expected_value, bool) or expected_value < 1:
+                    issues.append(issue("error", "invalid_required_slide_count", "Independent run requirements must specify a positive expected_slide_count"))
+                else:
+                    expected = expected_value
+            if requirements.get("case_id") and evidence and evidence.get("case_id") != requirements["case_id"]:
+                issues.append(issue("error", "case_id_mismatch", f"Evidence case_id {evidence.get('case_id')!r} does not match requirements {requirements['case_id']!r}"))
+        except Exception as exc:
+            requirements = None
+            issues.append(issue("error", "invalid_run_requirements", str(exc)))
     if expected is None and evidence and isinstance(evidence.get("slide_count"), int) and not isinstance(evidence.get("slide_count"), bool):
         expected = evidence["slide_count"]
     if expected is not None and slide_count != expected:
@@ -340,6 +378,73 @@ def main() -> int:
     else:
         issues.append(issue("warning", "evidence_not_supplied", "Audit cannot check slide-level evidence without --evidence"))
 
+    template_check: dict[str, Any] = {"performed": False, "accepted": False, "requested": args.template is not None or bool(requirements and requirements.get("target_template"))}
+    requirement_checks: dict[str, Any] = {"performed": requirements is not None, "requirements": requirements}
+    template_path = args.template
+    if template_path is None and requirements and isinstance(requirements.get("target_template"), dict):
+        raw_template = requirements["target_template"].get("path")
+        if raw_template:
+            template_path = Path(raw_template)
+    if requirements and requirements.get("require_target_template") and template_path is None:
+        issues.append(issue("error", "target_template_required", "Run requirements mandate a target template but none was audited"))
+    if requirements and isinstance(requirements.get("target_template"), dict) and template_path is None:
+        issues.append(issue("error", "target_template_path_missing", "A nonempty readable target_template.path is required; a hash-only object does not establish template identity"))
+        template_check["error"] = "No target template path was supplied"
+    if template_path is not None:
+        template_path = template_path.resolve()
+        template_issue_start = len(issues)
+        try:
+            template_prs = Presentation(str(template_path))
+            template_hash = sha256_file(template_path)
+            target_signatures = [layout_signature(layout) for layout in all_template_layouts(template_prs)]
+            template_check.update({"template": str(template_path), "sha256": template_hash, "slide_checks": []})
+            if requirements and isinstance(requirements.get("target_template"), dict):
+                required_hash = requirements["target_template"].get("sha256")
+                if required_hash and required_hash != template_hash:
+                    issues.append(issue("error", "target_template_hash_mismatch", "Audited template hash differs from independent requirements"))
+            if evidence:
+                declared = evidence.get("target_template")
+                if not isinstance(declared, dict) and isinstance(evidence.get("source_deck"), dict) and evidence["source_deck"].get("role") == "template":
+                    declared = evidence["source_deck"]
+                if not isinstance(declared, dict) or declared.get("sha256") != template_hash:
+                    issues.append(issue("error", "target_template_identity_unproven", "Evidence does not bind this output to the independently audited template hash"))
+            for slide_number, slide in enumerate(prs.slides, start=1):
+                actual_signature = layout_signature(slide.slide_layout)
+                matches = [candidate for candidate in target_signatures if candidate == actual_signature]
+                template_check["slide_checks"].append({"slide": slide_number, "signature": actual_signature, "matches_target_template": bool(matches)})
+                if not matches:
+                    issues.append(issue("error", "wrong_target_layout_or_theme", "Slide layout/placeholder/theme signature is absent from the required target template", slide_number, actual_signature=actual_signature))
+            template_check["performed"] = len(template_check["slide_checks"]) == slide_count and all(item["matches_target_template"] for item in template_check["slide_checks"])
+            template_check["accepted"] = template_check["performed"] and len(issues) == template_issue_start
+        except Exception as exc:
+            issues.append(issue("error", "template_audit_failed", f"Cannot audit target template: {exc}"))
+            template_check["error"] = str(exc)
+
+    if requirements:
+        if requirements.get("expected_duration_sec") is not None:
+            expected_duration = requirements.get("expected_duration_sec")
+            tolerance_duration = requirements.get("duration_tolerance_sec", 0)
+            valid_expected = isinstance(expected_duration, (int, float)) and not isinstance(expected_duration, bool) and expected_duration > 0
+            valid_tolerance = isinstance(tolerance_duration, (int, float)) and not isinstance(tolerance_duration, bool) and tolerance_duration >= 0
+            if not valid_expected or not valid_tolerance:
+                issues.append(issue("error", "invalid_duration_requirement", "expected_duration_sec must be positive and duration_tolerance_sec nonnegative"))
+            else:
+                pages = evidence.get("slides", []) if evidence and isinstance(evidence.get("slides"), list) else []
+                durations = [page.get("duration_sec") for page in pages if isinstance(page, dict)]
+                if len(durations) != slide_count or any(not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0 for value in durations):
+                    issues.append(issue("error", "slide_duration_missing", "Every slide requires a positive duration_sec when total duration is constrained"))
+                else:
+                    actual_duration = sum(durations)
+                    requirement_checks["actual_duration_sec"] = actual_duration
+                    requirement_checks["allowed_duration_range_sec"] = [max(0, expected_duration - tolerance_duration), expected_duration + tolerance_duration]
+                    if not expected_duration - tolerance_duration <= actual_duration <= expected_duration + tolerance_duration:
+                        issues.append(issue("error", "duration_requirement_failed", f"Planned {actual_duration:g}s is outside {expected_duration:g}s ± {tolerance_duration:g}s"))
+        if requirements.get("require_notes"):
+            missing_notes = [record["slide"] for record in slide_records if record["notes_characters"] <= 0]
+            requirement_checks["slides_without_notes"] = missing_notes
+            if missing_notes:
+                issues.append(issue("error", "required_notes_missing", "Slides lack speaker notes", missing_notes=missing_notes))
+
     for layout_name, positions in title_positions.items():
         if len(positions) < 3:
             continue
@@ -363,6 +468,8 @@ def main() -> int:
         "masters": [{"index": index, "name": master.name, "part": str(master.part.partname), "layout_count": len(master.slide_layouts)} for index, master in enumerate(prs.slide_masters)],
         "slides": slide_records,
         "evidence_coverage": evidence_coverage,
+        "target_template_check": template_check,
+        "case_requirement_checks": requirement_checks,
         "explicit_fonts": dict(all_font_names),
         "external_relationships": external,
         "issues": issues,

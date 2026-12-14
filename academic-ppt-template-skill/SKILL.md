@@ -1,176 +1,179 @@
 ---
 name: academic-slide-template-evidence
-description: Convert research papers or an existing scientific deck into an editable academic presentation that genuinely inherits a supplied PowerPoint template, preserves slide-level evidence, and includes audited PDF/PNG renders. Use for academic PPT template application, deck adaptation, slide restructuring, figure fitting, speaker notes, or presentation rendering checks when source materials and a template or starting deck are provided.
+description: Convert research papers or an existing scientific deck into an editable academic presentation that genuinely inherits a supplied PowerPoint template, preserves slide-level evidence, and includes audited PDF/PNG renders. Use for academic PPT template application, deck adaptation, cross-template migration, native table/chart construction, slide restructuring, figure fitting, speaker notes, or presentation rendering checks when source materials and a template or starting deck are provided.
 ---
 
 # Academic slide template and evidence adaptation
 
-Build the requested presentation from the **actual case inputs**, not from the examples in this skill. Preserve scientific claims, the required audience/time/slide count, template inheritance, editability, and traceability. A visually polished deck with unsupported claims, a false template relationship, or missing renders is not complete.
+Build only from the **current case inputs**. Preserve scientific claims and qualifiers, audience/time/slide count, real template inheritance, editability, source mapping, and current-artifact hashes. A good-looking deck with unsupported claims, false template ancestry, unresolved objects, or missing actual visual review is not complete.
 
-## Runtime contract
+`examples/` and files containing `example_only=true` are synthetic interface shapes, never case content or successful results. Do not copy their values/attestations, do not invent missing materials, scores, versions, exports or reviews.
 
-At evaluation, the original task statement and `/input/case.json` define the deliverable. Materials may include PDFs, datasets, figures, a `.pptx` template, and a starting deck that must be edited. Work in `/app/work`; place final artifacts in `/app/output`. Write an honest partial `result.json` early, then improve it. Include `case_id` and every field required by the case's original `output_contract`, preserving its field names and value types.
+## Runtime contract and authoritative references
 
-Never treat the files under `examples/` as case content or prepared answers. Do not invent source findings, comparisons, scores, fonts, software state, successful exports, or missing input files.
+At evaluation read `/input/case.json`, the original task statement, and actual attachments. Work in `/app/work`; final artifacts and `result.json` belong in `/app/output`. Include `case_id` and every original `output_contract` field with its original path/type/enum.
 
-## Required quality bar
+Read these as the task requires:
 
-A successful run must satisfy all applicable checks:
+- `references/artifact-budget.md`: 900-second global deadline, partial-first and resume.
+- `references/build-spec.md`: complete spec, `replace_content`, images, native table/chart, layout limits.
+- `references/evidence-spec.md`: per-claim semantic review, figure hashes/PDF pages, native and scanned-source review.
+- `references/cross-template-migration.md`: starting deck A + target template B and every-source-object decisions.
+- `references/result-json.md`: all strict success gates.
+- `references/run-requirements.example.json`: synthetic field shape only; its zero hash is not executable.
 
-- **Source fidelity**: every result number, comparison, limitation, and figure caption is supported by a specific source location. Qualifiers and unfavorable results survive condensation.
-- **Presentation logic**: the deck follows the specified audience, duration, and exact slide count; each content slide has one defensible takeaway rather than a paragraph copied from a paper.
-- **Real inheritance**: the presentation package derives from the supplied template/starting deck. Slides use named master layouts and suitable placeholders. Creating a default blank deck with copied colors does not qualify.
-- **Editable content**: text remains text, figures remain separately positioned objects, and notes remain notes. Do not flatten slides into screenshots.
-- **Readable layout**: title/body sizes form a consistent hierarchy, content stays inside the slide and its intended container, figures retain aspect ratio, axes and legends remain legible, and no object unexpectedly overlaps another.
-- **Whole-deck consistency**: titles, footers, page numbers, margins, terminology, figure numbering, fonts, and emphasis are checked across every slide, not only the opening slides.
-- **Inspectable exports**: produce the actual PDF and one PNG per slide when rendering tools are available. Record any failed or substituted step instead of claiming success.
-- **Independent review**: deliver slide evidence, source hashes, build/audit/render reports, change records, uncertainties, and exact reproduction commands.
+Set `SKILL_DIR=/skills/weekly-skill`, or the actual installed absolute path. Dependencies are Python 3, `python-pptx`, Pillow, LibreOffice and Poppler; record only observed versions/availability.
 
-## Fast route through the skill
+## 1. Establish one deadline and write partial before scientific work
 
-Set `SKILL_DIR=/skills/weekly-skill`. If the actual installation root differs, use its real absolute path. The bundled commands use Python 3, `python-pptx`, Pillow, LibreOffice/`soffice`, and Poppler tools; see `README.md` and `references/render-and-recovery.md` for dependency checks and fallbacks.
+The platform limit is 900 seconds and 64 model requests. Fix one absolute deadline near the beginning and reuse it for prepare, full pipeline and resume; do not restart 780 seconds on each invocation. Reserve at least 120–180 seconds for real image review and final validation.
 
-### 1. Freeze the case requirements before editing
+Create a real `run_requirements.json` from the current case:
 
-Read `/input/case.json` and the supplied task statement. Record in `/app/work/case_requirements.json`:
+- `case_id` and positive `expected_slide_count`;
+- `expected_duration_sec` and nonnegative `duration_tolerance_sec` when duration is constrained; then every slide needs positive `duration_sec` and the sum must be in range;
+- `require_notes` when required; then every slide needs nonempty notes;
+- `target_template.path` and the actual file SHA-256. For new/cross-template work this is target B; for in-place adaptation it is the required starting deck. Cross-template A and the source papers are also inventoried as sources, not substituted for B.
 
-- `case_id`, all `output_contract` fields and their types;
-- exact slide count or permitted range, audience, language, presentation duration, and required sections;
-- whether the task is new-deck creation or adaptation of a starting deck;
-- required template, source deck, source papers, figures/data, and forbidden changes;
-- source citation and uncertainty requirements;
-- requested output filenames and any additional formats.
+Then initialize:
 
-Resolve contradictory requirements explicitly and record the interpretation. Do not silently replace an immutable input or change the required slide count.
+```bash
+python "$SKILL_DIR/scripts/prepare_run.py" \
+  --case /input/case.json --input-dir /input \
+  --output-dir /app/output --work-dir /app/work \
+  --requirements /app/work/run_requirements.json \
+  --deadline-epoch "$RUN_DEADLINE_EPOCH"
+```
 
-Create `/app/work` and `/app/output`, inventory the inputs, and extract searchable PDF text:
+The typed empty strings/arrays/zero/false in an early partial satisfy only schema shape; they are not scientific values or completed artifacts. Never overwrite an existing success with the initializer. Any later incompleteness returns the result to `partial`.
+
+## 2. Inventory and read actual sources, PPTX and source PNGs
+
+Run the text inventory and inspect every relevant presentation:
 
 ```bash
 python "$SKILL_DIR/scripts/inventory_inputs.py" \
   --input-dir /input --out /app/work/input_inventory.json \
   --text-dir /app/work/source_text
-```
-
-Read the inventory instead of inferring content from filenames. Relevant specifications are in `references/input-and-contract.md`.
-
-### 2. Read the evidence before choosing slides
-
-Read the extracted text with page breaks and consult rendered PDF pages for figures, equations, tables, and statements that text extraction garbles. For each candidate claim, capture `source_file`, PDF page, section, figure/table label, and a short verbatim support span. Preserve signs, units, denominators, uncertainty intervals, experimental conditions, and distinctions between measured and inferred results.
-
-Use original supplied figure assets where possible. Otherwise crop a rendered source page without stretching or cutting off axes/legends. Do not digitize a value from a figure unless the task requires it; if unavoidable, label it as an estimated read-off with uncertainty.
-
-Plan the exact slide sequence from research problem → method → results → limitations → conclusion, adapting it to the case rather than forcing every paper into identical section headings. Allocate speaking time per slide and keep the total within the stated duration.
-
-See `references/content-and-evidence.md`.
-
-### 3. Inspect and select the real template path
-
-Inspect every candidate `.pptx`:
-
-```bash
 python "$SKILL_DIR/scripts/pptx_inventory.py" \
-  --deck /path/to/template-or-starting-deck.pptx \
+  --deck /input/actual-template-or-starting-deck.pptx \
   --out /app/work/template_inventory.json
 ```
 
-- If a **starting deck** is required, open that deck and adapt its slides. Retain all required original content and source relationships.
-- If only a **template** is supplied, instantiate `Presentation(template_path)` and add slides from its own layouts. The builder excludes pre-existing template example slides by default; set `preserve_template_slides=true` only when the case explicitly requires them.
-- Match layouts by exact name first, then by explicitly supplied zero-based index. Select placeholders by type/index and record how each was filled.
-- Do not use a missing layout silently. Either choose a documented compatible layout and log the substitution, or return partial output if no usable layout exists.
-- Preserve theme fonts/colors unless the case explicitly overrides them. Do not rebuild the theme by pasting arbitrary rectangles over a blank deck.
+Read extracted text with page breaks and consult rendered original PDF pages for scans, equations, tables and garbled text. Record exact PDF page, section, figure/table label, short verbatim support, units, denominators, experimental conditions and limitations. Use only supplied assets or documented source crops; never stretch, fabricate or silently digitize values.
 
-Detailed layout and recovery rules are in `references/template-and-layout.md`.
+For a starting deck or cross-template migration, also render and open the source deck PNGs before mapping objects. `pptx_inventory.py` supplies structure, not visual understanding. Compare target template layouts/example renders as needed. SmartArt, OLE, groups, equations, animations and embedded content need specific review.
 
-### 4. Write a slide specification and evidence ledger before building
+## 3. Freeze the page story and create current-case `deck_spec.json`
 
-Create `/app/work/deck_spec.json` following `examples/minimal_deck_spec.json` structurally, but populate it only from the current case. Each slide should contain:
+Organize the supplied research problem → method → results → limitations → conclusion as appropriate to the task, not as a mandatory generic outline. Allocate per-slide time, notes and exact slide count. Each substantive page has a defensible takeaway rather than copied paragraphs.
 
-- `source_slide` for an existing slide to edit, or `layout` for a new slide;
-- a concise title and an optional slide-level `takeaway`;
-- short bullets with claim identifiers, or an intentionally blank visual slide;
-- figures with real paths, captions, source locations, and alternative text;
-- speaker notes, planned duration, evidence records, and uncertainties.
+Create `/app/work/deck_spec.json` following `build-spec.md`, with:
 
-Use `layout_mode` (`text`, `figure`, `text_figure`, `two_figures`, or `takeaway`) to communicate the intended composition. The builder uses actual template placeholders where available and positioned editable objects where necessary. It does not generate scientific content for you.
+- new page `layout`, or `source_slide` for in-place source editing;
+- title, concise bullets with unique `claim_ids`, optional takeaway, notes, duration and uncertainties;
+- independent sourced images using real `figures[].path`, `fit=contain` unless an intentional crop is reviewed;
+- native `tables[]` and `charts[]` when editable business data is available; provide source and per-object `native_visual_review` only after every cell/category/series/value has been checked;
+- `mapped_existing_text` for retained/rebuilt body/table text not already covered by bullets/takeaway;
+- every evidence item's `claim_id`, claim, input-relative source, positive page, actual quote, optional actual source SHA-256, and exact Agent semantic review record.
 
-The evidence ledger must map each substantive slide to its claims and exact locations. A claim without support must be removed, qualified as an inference with its basis, or listed as unresolved—not presented as a source fact.
+For in-place `replace_content`, remember that it removes unretained page objects; it does **not** semantically migrate old content. Retain only reviewed IDs and map all remaining scientific content. Unspecified source pages retained by default still need review; never prune just to hide errors.
 
-### 5. Build once, audit, then repair spec/layout causes
+### Per-claim semantic attestation is real work
 
-Choose the correct base explicitly. Paths in the slide specification are resolved relative to the specification unless absolute.
+Only after comparing the claim and quote with original context write:
 
-For a template-based new deck:
+```json
+{
+  "status": "reviewed",
+  "reviewer": "agent",
+  "claim_supported": true
+}
+```
+
+as `evidence[].semantic_review`. Text matching is not entailment. Keep author interpretation, Agent inference and estimated read-offs distinct. Every evidence item needs this review, and current bullet/evidence IDs must correspond bidirectionally.
+
+A scanned/no-text PDF quote can use `human_visual_source_review` only after the Agent actually opens and reads the real source page image. The tool does not perform or prove that viewing. Record a specific reason and optional numeric region; unreadable or uncertain text stays partial. Full rules are in `evidence-spec.md`.
+
+## 4. Choose the correct construction path
+
+### New deck from one template
+
+Use `--template`; builder opens that actual file and adds slides from its layouts. Template example slides are excluded by default unless explicitly required.
+
+### In-place adaptation of the supplied starting deck
+
+Use `--starting-deck` and `source_slide`. Source layout/canvas stay in the same package. Specified pages are reordered; all retained original content still needs evidence.
+
+The builder records both `source_deck` and `target_template` with the starting deck's actual path/SHA-256, explicitly identifying the inherited target base. Independent audit still recomputes the required target identity and checks every slide's target layout/placeholders/theme; it does not infer correctness from the builder's claim. Rebuild and repeat this audit after any input change.
+
+### Cross-template starting deck A → target template B
+
+Provide **both** `--starting-deck A` and `--template B`, causing pipeline to call `migrate_deck.py`. This creates new pages on B; it does not copy A's slide XML/master/theme. Each source page in the spec needs `source_review.status=reviewed` and one decision for every actual source shape: `rebuild`, `retain_text`, `preserve_notes`, or `omit`, with target where required and specific omission reason.
+
+Use `figures[].source_shape_id` to export the raw source picture blob losslessly. This does not automatically copy crop/effects or source scientific provenance. Manually rebuild business text/native visuals; unresolved required SmartArt/OLE/formula equivalents mean `partial`. Follow the full dual-input JSON and notes behavior in `cross-template-migration.md`.
+
+## 5. Run the mechanical full pipeline; do not confuse it with final success
+
+For one-template creation:
 
 ```bash
-python "$SKILL_DIR/scripts/build_deck.py" \
+python "$SKILL_DIR/scripts/run_pipeline.py" \
+  --case /input/case.json --input-dir /input \
+  --output-dir /app/output --work-dir /app/work \
   --spec /app/work/deck_spec.json \
-  --template /input/template.pptx \
-  --output /app/output/presentation.pptx \
-  --report-dir /app/output/build
+  --template /input/actual-template.pptx \
+  --requirements /app/work/run_requirements.json \
+  --deadline-epoch "$RUN_DEADLINE_EPOCH"
 ```
 
-For adaptation of an existing deck, replace `--template` with `--starting-deck /input/source.pptx` and provide the intended `source_slide` mapping in the spec. Specified slides are reordered to match the specification; with `prune_unspecified=false`, unmentioned original slides remain after the specified sequence and receive an explicit unresolved-evidence warning. Prefer mapping every retained original slide so all of its content and evidence are reviewed. Removing or keeping source slides must follow the case requirements; never use pruning merely to hide build problems.
+For in-place adaptation replace `--template` with `--starting-deck /input/actual-start.pptx`; for cross-template provide both. Keep paths/args stable for resume.
 
-Audit the generated package:
+The controller runs inventory if needed → build/migrate → audit with template/requirements → evidence verification → real PDF/PNG rendering → visual-review initialization. A normal full-run finish prints and preserves **`partial`** with next-step instructions. A returned zero at this stage is not final success.
+
+If running tools manually instead, use the exact commands in `build-spec.md`/`cross-template-migration.md`, then `render_deck.py`, `review_slides.py`, and `check_result.py`. Never claim PDF/PNG or template inheritance without the actual files/reports.
+
+## 6. Actually inspect every current slide PNG
+
+Open `/app/output/rendered/contact_sheet.png` for deck consistency and every individual `rendered/slides/slide-*.png`, especially dense pages. `/app/output/review/slide_reviews.json` starts pending. For each actual page fill:
+
+- `status=reviewed`, `reviewer=agent`, real `reviewed_utc`; retain the current PNG path/hash;
+- all six booleans: `no_clipping`, `no_unintended_overlap`, `text_legible`, `figures_legible`, `fonts_verified`, `target_appearance_verified`;
+- page-specific `observations`, `issues`, and `release_recommendation=release` only after a fully clean reviewed page; otherwise use `partial`.
+
+Any false check or issue requires `release_recommendation=partial`; a clean reviewed page must explicitly use `release`, not leave the initial pending `partial`. Every current audit/render warning requires a matching agent disposition, reason and `visual_confirmation=true` after inspection. `accepted_after_inspection` can resolve a false-positive/benign warning; `residual_limitation` means final partial. Stale hashes or dispositions are rejected.
+
+The review script validates records and hashes; it does not see images. Pending, incomplete checks, unresolved issues or residual limitations cannot be converted to success by writing generic observations or by an exit code.
+
+## 7. Resume only after review, then enforce every success gate
+
+Once the unchanged deck has complete actual visual review and all original contract fields are finalized, rerun the **same full command plus**:
 
 ```bash
-python "$SKILL_DIR/scripts/audit_deck.py" \
-  --pptx /app/output/presentation.pptx \
-  --evidence /app/output/build/evidence_map.json \
-  --out /app/output/build/audit.json
+  --resume-after-review
 ```
 
-Repair the specification or source-to-layout mapping rather than repeatedly shrinking fonts. The audit's overflow field is a heuristic; visual render review is still required. Review all slides, not only reported errors. See `references/template-and-layout.md` for remediation order.
+This validates review then runs `check_result.py`; any final error restores `partial`. It does not update science or fix PPTX content. If spec/PPTX changed, run the full pipeline again and rebuild/render/review the new version.
 
-### 6. Export real renders and inspect every page
+`success` requires all of the following, not just result paths:
 
-```bash
-python "$SKILL_DIR/scripts/render_deck.py" \
-  --pptx /app/output/presentation.pptx \
-  --outdir /app/output/rendered
-```
+1. Original output contract and case ID pass, actual PPTX exists, recognized artifact paths exist inside output root, no output symlinks/secrets.
+2. Build `success`; audit `pass/review` with independent case requirements and target-template checks performed; render `rendered/rendered_with_warnings` with actual PDF and matching PNG count.
+3. Build/audit/render/evidence/review hashes all target the current PPTX.
+4. Evidence report is `pass` and accepted: no pending semantic/native review, source/PDF page/quote/hash/figure association/body registration failures.
+5. Review report is `pass` and accepted: every current PNG truly reviewed, no residual limitation or unacknowledged issue, all warnings dispositioned.
+6. Cross-template runs additionally have migration report `success` and builder return code 0, with no unresolved required source objects/equivalents.
+7. Final `result_validation.json` has no errors and check_result returns 0. Review any generic warning honestly; if completeness cannot be proven, retain partial.
 
-The renderer records tool versions, source/output hashes, page count, PDF fonts, PNG dimensions, title visibility, and failures. Inspect the PNG contact sheet and inspect dense slides individually. If LibreOffice substituted a font or corrupted a figure, fix the environment or object and rerun. Do not equate a successful process exit with a visually correct deck.
+## 8. Failure and budget recovery
 
-A missing renderer or font may make the result partial. Keep the editable PPTX and precise failure logs; never fabricate PDF/PNG previews or claim render parity without inspection.
+- **Missing material**: name the missing file and affected claim/page; never substitute invented research.
+- **Unreadable/scanned PDF**: render and use actual Agent source-image review if readable; otherwise unresolved partial.
+- **Missing layout/placeholder**: use a compatible real layout and editable textbox only with logged substitution; wrong target/theme or no usable layout is partial.
+- **Text overflow**: remove repetition, move detail to notes, rebalance or split only if allowed; do not shrink below readable limits.
+- **Figure/native data problem**: preserve source provenance and log failure; never stretch or invent data. Native editable objects still need evidence and visual review.
+- **SmartArt/OLE/formula**: do not claim automatic equivalence. Resolve explicitly or identify source shape and limitation in partial.
+- **Font/export failure**: record observed fonts/tools/stderr, retain editable PPTX/evidence, do not fabricate renders.
+- **Repeated failure/deadline**: after two failures with one method, stop retrying it. Preserve partial outputs and reports; never sacrifice the review reserve for more decoration.
 
-### 7. Finalize the result and reproduction record
-
-The result must contain:
-
-- `case_id`, honest `status` (`success`, `partial`, or `failed`), and all original contract fields;
-- paths to the editable deck, PDF, PNGs, evidence map, and reports that actually exist;
-- source identities with hashes and page/section/figure locations;
-- unresolved uncertainty, missing materials, substitutions, and any manual review limits;
-- modifications and the commands needed to rebuild, audit, and render;
-- environment/tool/font records. Do not claim unavailable version information.
-
-Validate the result against the actual case contract:
-
-```bash
-python "$SKILL_DIR/scripts/check_result.py" \
-  --case /input/case.json --result /app/output/result.json \
-  --output-dir /app/output --out /app/output/result_validation.json
-```
-
-See `references/result-contract.md`. A `success` result requires readable build, audit and render reports in the documented locations, allowed statuses, matching current-PPTX hashes, and the actual PDF/PNG outputs; otherwise use `partial`. Stop after verified outputs are saved and the remaining limitations are explicit. Do not spend the remaining budget adding decorative elements or unsupported content.
-
-## Failure handling
-
-- **Missing material**: identify exactly which required input is absent and which claims/slides it blocks. Do not substitute an invented paper or web result.
-- **Unreadable PDF**: try the provided OCR/render tools and retain page-level provenance. If unreadable, mark affected content unresolved.
-- **Missing layout/placeholder**: use a compatible named layout and editable text boxes only as a documented fallback; retain the original master/theme and audit the affected slides.
-- **Text overflow**: shorten duplicated prose, divide content only if the allowed slide count permits, or move detail to notes. Keep minimum readable sizes; do not hide overflow by reducing all text indiscriminately.
-- **Figure failure**: preserve the source file/caption and report the missing asset. Never stretch a figure to fill its box.
-- **Missing font**: inspect installed fonts and PDF embedding/substitution. Use a metrically suitable installed family only when allowed, then log the change and rerender.
-- **Export failure**: retain PPTX and evidence, save stderr/tool versions, mark `partial`, and state that PDF/PNG parity was not verified.
-- **Repeated failure**: after two failures with the same method, stop retrying that method. Preserve reports and use a documented alternative or finish with an honest partial result.
-
-## Self-check before returning
-
-1. Open the PPTX independently and verify slide count, master/layout names, editable text, figures, and notes.
-2. Compare each result statement and figure to its evidence entry and original source page.
-3. Review every rendered slide for clipping, overlap, font substitution, image integrity, and legible axes/legends.
-4. Confirm the PDF page count and one PNG per slide; distinguish automated checks from visual review.
-5. Check that every output path exists, all required contract fields are present, and no secrets or temporary credentials were copied to `/app/output`.
-6. Ensure uncertainties and changes describe this run, not an example or anticipated benchmark outcome.
+Before returning, independently confirm current file paths/hashes, all original fields, precise uncertainties/changes and reproduction commands. The strongest last check is chronological: editable build → independent audit → per-claim evidence acceptance → current render → actual Agent image review → final validation. Any unfinished link means `partial`.

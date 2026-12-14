@@ -1,5 +1,7 @@
 # 内容主线与页级证据
 
+> 本文说明科研组织方法。机器可读字段、每条 claim 的 Agent 语义复核、原生 visual review、扫描 PDF 例外和保留文本登记，以当前 **[`evidence-spec.md`](evidence-spec.md)** 为准；构建字段以 **[`build-spec.md`](build-spec.md)** 为准。
+
 ## 1. 从证据到页面，而不是从模板反填事实
 
 先建立主张候选表，再决定页序。每条候选主张至少记录：
@@ -50,11 +52,18 @@
   "quote": "原文中的短支持片段",
   "support_type": "direct_result",
   "qualifiers": "限定条件",
-  "uncertainty": "如有，写具体原因"
+  "uncertainty": "如有，写具体原因",
+  "semantic_review": {
+    "status": "reviewed",
+    "reviewer": "agent",
+    "claim_supported": true
+  }
 }
 ```
 
-- 一个主张有多个必要来源时使用多条证据，并沿用同一 `claim_id`。
+`semantic_review` 只有在 Agent 实际比较 claim、原文和上下文后才可填写；不能复制示例 attestation。
+
+- 当前验证器要求同一页的 `claim_id` 唯一。一个主张有多个必要来源且单项记录不能准确表达时，不重复 ID 硬塞，亦不伪造聚合；记录限制并返回 `partial`。复合句优先拆成多个原子主张。
 - 一行包含多个独立事实时分别建立主张，不让一条引用笼统覆盖整个页面。
 - 概述页可以引用多个来源；纯导航页、封面可无科学主张，但作者、题目等信息仍需真实。
 - 图号、子图字母、坐标单位和样本条件必须与所展示区域一致。
@@ -65,3 +74,5 @@
 原图足够清晰时优先使用独立图像资产；从 PDF 渲染页裁切时，使用足够分辨率，保留轴、图例、误差棒和重要注释。裁切只移除无关空白/其他面板，不能改变数据含义。确需拼接多面板时记录来源与拼接关系。
 
 不要使用拉伸填充。`contain` 在容器内等比缩放；如任务强制 `crop`，须保留完整科学标注并记录裁切范围。低分辨率或不可读的图应标示限制，不能通过放大制造“高清”假象。
+
+原生表格和图表虽是可编辑对象，也必须有 `source`、每个对象的 `native_visual_review` 和所有保留单元格文字的 `mapped_existing_text` 登记。扫描 PDF 没有可用文本层时，只有 Agent 实际打开并阅读源页图像后才能登记 `human_visual_source_review`；这不是工具自动完成的 OCR 或看图能力。

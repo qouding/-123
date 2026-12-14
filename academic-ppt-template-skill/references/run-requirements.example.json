@@ -1,0 +1,14 @@
+{
+  "example_only": true,
+  "example_note": "Synthetic schema example only. Replace case_id and target path with current-case values, and replace the all-zero illustrative digest with the actual target file SHA-256 before any run. This file is not an organizer case or a success fixture.",
+  "case_id": "synthetic-run-requirements-shape",
+  "expected_slide_count": 10,
+  "expected_duration_sec": 600,
+  "duration_tolerance_sec": 0,
+  "require_notes": true,
+  "target_template": {
+    "path": "/input/actual-target-template.pptx",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash_status": "illustrative_zero_digest_not_valid_for_execution"
+  }
+}

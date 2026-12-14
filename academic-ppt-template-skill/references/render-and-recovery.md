@@ -29,6 +29,8 @@ fc-list
 
 contact sheet 用于整册一致性，密集页面仍需打开单页 PNG。自动检查与人工/Agent 视觉复核应分别记录。
 
+机械导出后用 `review_slides.py init` 生成与当前 PPTX/PDF/PNG 哈希绑定的 pending 清单。Agent 必须打开每个实际 PNG，填写逐页 observations、六项布尔检查、issues/release recommendation，以及每条当前 audit/render warning 的 disposition；脚本不自动看图。pending、任一未降级问题、残留 limitation 或不完整 disposition 均不能成功。只有 `review_slides.py validate` 产生 `status=pass` 且 `success_gate.accepted=true`，才能继续最终 `check_result.py`。完整字段见 **[`result-json.md`](result-json.md)**。
+
 ## 3. 常见故障
 
 - `soffice` 返回零但 PDF 不存在：视为导出失败，读取 stderr 和输出目录，不继续伪造成功记录。

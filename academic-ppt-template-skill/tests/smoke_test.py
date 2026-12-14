@@ -25,7 +25,7 @@ from pptx.util import Inches, Pt
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = SKILL_ROOT / "scripts"
-TOOL = {name: SCRIPTS / f"{name}.py" for name in ("inventory_inputs", "pptx_inventory", "build_deck", "audit_deck", "render_deck", "check_result")}
+TOOL = {name: SCRIPTS / f"{name}.py" for name in ("inventory_inputs", "pptx_inventory", "build_deck", "migrate_deck", "audit_deck", "render_deck", "check_result", "verify_evidence", "prepare_run", "review_slides", "extract_pdf_figure")}
 
 
 def sha256_file(path: Path) -> str:
@@ -111,14 +111,33 @@ def make_presentations(input_dir: Path) -> None:
     second = start.slides.add_slide(start.slide_layouts[1])
     second.shapes.title.text = "Old synthetic result"
     second.placeholders[1].text = "Old result body"
+    second.shapes.add_picture(str(input_dir / "synthetic_figure.png"), Inches(7), Inches(2), width=Inches(4))
     third = start.slides.add_slide(start.slide_layouts[1])
     third.shapes.title.text = "Old extra slide to prune"
     third.placeholders[1].text = "Unspecified old content"
     start.save(input_dir / "starting_deck.pptx")
+    target = Presentation(input_dir / "template.pptx")
+    target.slide_masters[0].name = "SYNTHETIC TARGET MASTER"
+    target.slide_layouts[1].name = "Target Evidence Layout"
+    target.core_properties.title = "DISTINCT SYNTHETIC TARGET TEMPLATE"
+    target.save(input_dir / "target_template.pptx")
 
 
 def evidence(claim_id: str, claim: str = "Synthetic measurement is 42.0 units.") -> list[dict[str, Any]]:
-    return [{"claim_id": claim_id, "claim": claim, "source_file": "synthetic_note.pdf", "page": 1, "quote": "Synthetic measurement: 42.0 units at condition 2.", "support_type": "synthetic_direct"}]
+    return [{"claim_id": claim_id, "claim": claim, "source_file": "synthetic_note.pdf", "page": 1, "quote": "Synthetic measurement: 42.0 units at condition 2.", "support_type": "synthetic_direct", "semantic_review": {"status": "reviewed", "reviewer": "agent", "claim_supported": True}}]
+
+
+def source_review(source_slide: Any, body_claim: str) -> dict[str, Any]:
+    objects = []
+    for shape in source_slide.shapes:
+        if shape.is_placeholder and shape.placeholder_format.idx == 0:
+            action, target = "rebuild", "title"
+        elif shape.shape_type == 13:
+            action, target = "rebuild", "figure:0"
+        else:
+            action, target = "retain_text", body_claim if shape.placeholder_format.idx == 1 else "subtitle"
+        objects.append({"shape_id": shape.shape_id, "action": action, "target": target})
+    return {"status": "reviewed", "reviewer": "agent", "summary": "Synthetic source objects are explicitly rebuilt on the distinct target template.", "objects": objects}
 
 
 def run_case(records: list[dict[str, Any]], name: str, tool: str, arguments: list[str | Path], expected: int = 0) -> subprocess.CompletedProcess[str]:
@@ -161,6 +180,17 @@ def main() -> int:
             },
         }
         write_json(input_dir / "case.json", case)
+        requirements = {
+            "case_id": case["case_id"],
+            "expected_slide_count": 2,
+            "expected_duration_sec": 40,
+            "duration_tolerance_sec": 0,
+            "require_notes": True,
+            "target_template": {"path": str(input_dir / "starting_deck.pptx"), "sha256": sha256_file(input_dir / "starting_deck.pptx")}
+        }
+        write_json(work / "run_requirements.json", requirements)
+        migration_requirements = {**requirements, "target_template": {"path": str(input_dir / "target_template.pptx"), "sha256": sha256_file(input_dir / "target_template.pptx")}}
+        write_json(work / "migration_requirements.json", migration_requirements)
         spec = {
             "case_id": case["case_id"],
             "slide_count": 2,
@@ -183,7 +213,10 @@ def main() -> int:
         assert len(deck.slides) == 2
         text = "\n".join(shape.text for slide in deck.slides for shape in slide.shapes if getattr(shape, "has_text_frame", False))
         assert "Synthetic measurement is 42.0 units." in text and "Old extra slide" not in text
-        run_case(records, "structural and evidence audit", "audit_deck", ["--pptx", output / "presentation.pptx", "--evidence", output / "build" / "evidence_map.json", "--out", output / "build" / "audit.json"])
+        run_case(records, "structural, template and case-constraint audit", "audit_deck", ["--pptx", output / "presentation.pptx", "--evidence", output / "build" / "evidence_map.json", "--template", input_dir / "starting_deck.pptx", "--requirements", work / "run_requirements.json", "--out", output / "build" / "audit.json"])
+        run_case(records, "wrong target template is independently rejected", "audit_deck", ["--pptx", output / "presentation.pptx", "--evidence", output / "build" / "evidence_map.json", "--template", input_dir / "target_template.pptx", "--out", work / "wrong_target_audit.json"], expected=2)
+        write_json(work / "invalid_template_requirements.json", {"target_template": {"sha256": "0" * 64}, "case_id": case["case_id"]})
+        run_case(records, "hash-only target requirement cannot bypass independent audit", "audit_deck", ["--pptx", output / "presentation.pptx", "--evidence", output / "build" / "evidence_map.json", "--requirements", work / "invalid_template_requirements.json", "--out", work / "invalid_template_audit.json"], expected=2)
 
         reverse_spec = {
             "case_id": case["case_id"], "slide_count": 2, "prune_unspecified": True,
@@ -196,6 +229,22 @@ def main() -> int:
         run_case(records, "starting-deck reverse order", "build_deck", ["--spec", work / "reverse_spec.json", "--starting-deck", input_dir / "starting_deck.pptx", "--output", work / "reordered.pptx", "--report-dir", work / "reorder_build"])
         run_case(records, "reordered evidence audit", "audit_deck", ["--pptx", work / "reordered.pptx", "--evidence", work / "reorder_build" / "evidence_map.json", "--out", work / "reorder_build" / "audit.json"])
         assert [slide.shapes.title.text for slide in Presentation(work / "reordered.pptx").slides] == ["Original page 2 now first", "Original page 1 now second"]
+
+        source_prs = Presentation(input_dir / "starting_deck.pptx")
+        source_picture_id = next(shape.shape_id for shape in source_prs.slides[1].shapes if shape.shape_type == 13)
+        migration_spec = {
+            "case_id": case["case_id"], "slide_count": 2,
+            "slides": [
+                {"source_slide": 1, "layout": "Title Slide", "title": "Migrated synthetic cover", "subtitle": "Distinct target master", "notes": "Migrated cover notes.", "duration_sec": 10, "evidence": [], "source_review": source_review(source_prs.slides[0], "subtitle")},
+                {"source_slide": 2, "layout": "Target Evidence Layout", "layout_mode": "takeaway", "title": "Migrated synthetic result", "takeaway": "Only reviewed source objects are rebuilt.", "bullets": [{"text": "Synthetic measurement is 42.0 units.", "claim_ids": ["M1"]}], "figures": [{"source_shape_id": source_picture_id, "caption": "Source-deck image losslessly exported", "source": {"source_file": "synthetic_note.pdf", "page": 1}}], "notes": "Migrated result notes.", "duration_sec": 30, "evidence": evidence("M1"), "source_review": source_review(source_prs.slides[1], "claim:M1")}
+            ]
+        }
+        write_json(work / "migration_spec.json", migration_spec)
+        run_case(records, "cross-template A to B migration", "migrate_deck", ["--spec", work / "migration_spec.json", "--template", input_dir / "target_template.pptx", "--starting-deck", input_dir / "starting_deck.pptx", "--output", work / "migrated.pptx", "--report-dir", work / "migration_build"])
+        migrated_audit = run_case(records, "migrated pages bind to target layout and theme", "audit_deck", ["--pptx", work / "migrated.pptx", "--evidence", work / "migration_build" / "evidence_map.json", "--template", input_dir / "target_template.pptx", "--requirements", work / "migration_requirements.json", "--out", work / "migration_build" / "audit.json"])
+        migrated_prs = Presentation(work / "migrated.pptx")
+        assert all(slide.slide_layout.slide_master.name == "SYNTHETIC TARGET MASTER" for slide in migrated_prs.slides)
+        assert "Old result body" not in "\n".join(shape.text for slide in migrated_prs.slides for shape in slide.shapes if getattr(shape, "has_text_frame", False))
 
         blank_spec = {"case_id": case["case_id"], "slide_count": 1, "slides": [{"layout": "Blank", "title": "Title-only blank layout", "notes": "No body claims.", "evidence": []}]}
         write_json(work / "blank_spec.json", blank_spec)
@@ -233,6 +282,22 @@ def main() -> int:
         write_json(work / "native_table_evidence.json", table_map)
         run_case(records, "native table cannot bypass evidence check", "audit_deck", ["--pptx", work / "native_table.pptx", "--evidence", work / "native_table_evidence.json", "--out", work / "native_table_audit.json"], expected=2)
 
+        reviewed_native = {"reviewed": True, "reviewer": "agent", "source_supported": True}
+        native_spec = {
+            "case_id": case["case_id"], "slide_count": 1,
+            "slides": [{"layout": "Title and Content", "layout_mode": "two_figures", "title": "Editable native table and chart", "bullets": [{"text": "Synthetic measurement is 42.0 units.", "claim_ids": ["V1"]}], "tables": [{"columns": ["Quantity", "Value"], "rows": [["Measurement", "42.0 units"]], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native}], "charts": [{"chart_type": "line", "categories": ["0", "2"], "series": [{"name": "Synthetic units", "values": [40.0, 42.0]}], "source": {"source_file": "synthetic_note.pdf", "page": 1}, "native_visual_review": reviewed_native}], "mapped_existing_text": ["Quantity", "Value", "Measurement", "42.0 units"], "notes": "Inspect both native visuals.", "evidence": evidence("V1")}]
+        }
+        write_json(work / "native_visual_spec.json", native_spec)
+        run_case(records, "editable native table and chart build", "build_deck", ["--spec", work / "native_visual_spec.json", "--template", input_dir / "template.pptx", "--output", work / "native_visuals.pptx", "--report-dir", work / "native_visual_build"])
+        native_prs = Presentation(work / "native_visuals.pptx")
+        assert any(getattr(shape, "has_table", False) for slide in native_prs.slides for shape in slide.shapes)
+        assert any(getattr(shape, "has_chart", False) for slide in native_prs.slides for shape in slide.shapes)
+        run_case(records, "native visuals require and accept explicit source review", "verify_evidence", ["--evidence", work / "native_visual_build" / "evidence_map.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "native_visual_build" / "evidence_verification.json"])
+        unregistered_native = json.loads((work / "native_visual_build" / "evidence_map.json").read_text(encoding="utf-8"))
+        unregistered_native["slides"][0]["figures"] = [figure for figure in unregistered_native["slides"][0]["figures"] if figure.get("kind") != "chart"]
+        write_json(work / "unregistered_native_evidence.json", unregistered_native)
+        run_case(records, "one review cannot cover an unregistered extra native object", "verify_evidence", ["--evidence", work / "unregistered_native_evidence.json", "--input-dir", input_dir, "--pptx", work / "native_visuals.pptx", "--out", work / "unregistered_native_verification.json"], expected=2)
+
         distorted = Presentation(output / "presentation.pptx")
         picture = next(shape for slide in distorted.slides for shape in slide.shapes if shape.shape_type == 13)
         picture.width = picture.height = Inches(4)
@@ -260,7 +325,38 @@ def main() -> int:
             "reproduction": {"build_command": "See self_test_report.json for exact commands"}, "visual_review": {"status": "not_performed_by_smoke_test"},
         }
         write_json(output / "result.json", result)
-        run_case(records, "valid result contract and linked hashes", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", output / "result_validation.json"])
+        run_case(records, "success without evidence or visual reports rejected", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", output / "result_validation.json"], expected=2)
+        run_case(records, "real PDF quote and claim verification", "verify_evidence", ["--evidence", output / "build" / "evidence_map.json", "--input-dir", input_dir, "--pptx", output / "presentation.pptx", "--inventory", work / "input_inventory.json", "--out", output / "build" / "evidence_verification.json"])
+        bad_evidence = json.loads((output / "build" / "evidence_map.json").read_text(encoding="utf-8"))
+        bad_evidence["slides"][1]["evidence"][0]["quote"] = "This quotation is deliberately absent from the source page."
+        write_json(work / "bad_quote_evidence.json", bad_evidence)
+        run_case(records, "fabricated quote cannot pass source verification", "verify_evidence", ["--evidence", work / "bad_quote_evidence.json", "--input-dir", input_dir, "--pptx", output / "presentation.pptx", "--out", work / "bad_quote_verification.json"], expected=2)
+        run_case(records, "initialize actual slide review manifest", "review_slides", ["init", "--pptx", output / "presentation.pptx", "--render-report", output / "rendered" / "render_report.json", "--audit", output / "build" / "audit.json", "--manifest", output / "review" / "slide_reviews.json"])
+        run_case(records, "pending visual attestations remain non-success", "review_slides", ["validate", "--pptx", output / "presentation.pptx", "--render-report", output / "rendered" / "render_report.json", "--audit", output / "build" / "audit.json", "--manifest", output / "review" / "slide_reviews.json", "--out", output / "review" / "review_validation.json"], expected=2)
+        run_case(records, "pending visual review cannot pass final success gate", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", output / "result_validation.json"], expected=2)
+        run_case(records, "prepare honest partial before scientific work", "prepare_run", ["--case", input_dir / "case.json", "--input-dir", input_dir, "--output-dir", root / "checkpoint" / "output", "--work-dir", root / "checkpoint" / "work", "--requirements", work / "run_requirements.json", "--deadline-epoch", "4102444800"])
+        run_case(records, "early partial remains contract-valid", "check_result", ["--case", input_dir / "case.json", "--result", root / "checkpoint" / "output" / "result.json", "--output-dir", root / "checkpoint" / "output", "--out", root / "checkpoint" / "output" / "result_validation.json"])
+        run_case(records, "initializer never overwrites successful result", "prepare_run", ["--case", input_dir / "case.json", "--input-dir", input_dir, "--output-dir", output, "--work-dir", work / "forbidden_overwrite", "--overwrite-partial"], expected=2)
+        nested_fields = [
+            {"name": "case_id", "type": "string"},
+            {"name": "status", "type": "string", "enum": ["success", "partial", "failed"]},
+            {"name": "primary_output", "type": "string"},
+            {"name": "evidence", "type": "string"},
+            {"name": "artifacts.pptx", "type": "string"},
+            {"name": "direction", "type": "string", "required": False},
+            {"name": "sources", "type": "array", "items": {"type": "object", "properties": {"path": {"type": "string"}, "sha256": {"type": "string"}}, "required": ["path", "sha256"]}},
+            {"name": "uncertainties", "type": "array", "items": {"type": "object", "properties": {"uncertainty": {"type": "string"}}, "required": ["uncertainty"]}},
+            {"name": "changes", "type": "array", "items": {"type": "object", "properties": {"change": {"type": "string"}}, "required": ["change"]}},
+        ]
+        write_json(work / "nested_case.json", {"case_id": case["case_id"], "output_contract": {"fields": nested_fields}})
+        run_case(records, "nested contract partial preserves object-array messages", "prepare_run", ["--case", work / "nested_case.json", "--input-dir", input_dir, "--output-dir", root / "nested_contract" / "output", "--work-dir", root / "nested_contract" / "work", "--requirements", work / "run_requirements.json", "--deadline-epoch", "4102444800"])
+        nested_result = json.loads((root / "nested_contract" / "output" / "result.json").read_text(encoding="utf-8"))
+        assert nested_result["artifacts"]["pptx"] == ""
+        assert all(isinstance(item, dict) and item.get("change") for item in nested_result["changes"])
+        nested_result["direction"] = "increase"
+        write_json(root / "nested_contract" / "output" / "result.json", nested_result)
+        run_case(records, "dotted fields and direction prose validate consistently", "check_result", ["--case", work / "nested_case.json", "--result", root / "nested_contract" / "output" / "result.json", "--output-dir", root / "nested_contract" / "output", "--out", root / "nested_contract" / "output" / "result_validation.json"])
+        run_case(records, "PDF source region crop with provenance", "extract_pdf_figure", ["--pdf", input_dir / "synthetic_note.pdf", "--page", "1", "--bbox", "40", "10", "530", "95", "--units", "points", "--dpi", "180", "--out", work / "source_crop.png", "--metadata", work / "source_crop.json"])
         run_case(records, "missing reports cannot pass success gate", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", root / "gate_without_reports", "--out", work / "missing_reports_validation.json"], expected=2)
         audit_bytes = (output / "build" / "audit.json").read_bytes()
         try:
@@ -268,7 +364,7 @@ def main() -> int:
             run_case(records, "damaged audit cannot pass success gate", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", work / "damaged_audit_validation.json"], expected=2)
         finally:
             (output / "build" / "audit.json").write_bytes(audit_bytes)
-        run_case(records, "restore valid final validation", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", output / "result_validation.json"])
+        run_case(records, "restored reports still require real visual review", "check_result", ["--case", input_dir / "case.json", "--result", output / "result.json", "--output-dir", output, "--out", output / "result_validation.json"], expected=2)
         status = "passed"
         error = None
     except Exception as exc:

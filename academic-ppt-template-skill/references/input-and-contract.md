@@ -1,5 +1,7 @@
 # 输入发现与要求冻结
 
+> 当前独立检查还需 `/app/work/run_requirements.json`：`expected_slide_count`、`case_id`、可选 `expected_duration_sec`/`duration_tolerance_sec`、`require_notes` 和 `target_template.path+sha256`。字段形状见 **[`run-requirements.example.json`](run-requirements.example.json)**；示例全零哈希不可用于执行。新建/跨模板填目标 B，原稿原位适配填指定 starting deck。早期 partial 和 900 秒安排见 **[`artifact-budget.md`](artifact-budget.md)**。
+
 ## 1. 先读合同，再读材料
 
 任务的原始说明、`case.json` 和实际附件共同定义本次工作。不得根据“医学”“材料”等标签猜测论文内容，也不得把示例文件名当作真实输入。

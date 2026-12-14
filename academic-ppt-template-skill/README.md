@@ -1,20 +1,37 @@
 # Academic Slide Template & Evidence Skill
 
-面向“论文/研究材料 + 指定模板或起始演示稿 → 可编辑 PPTX + PDF/PNG + 页级证据”的 Agent Skill。作品聚焦模板真实继承、证据保真和整册渲染审计；不会为不可见的正式案例提供预制内容。
+面向“论文/研究材料 + 指定模板或起始演示稿 → 可编辑 PPTX + PDF/PNG + 页级证据”的 Agent Skill。重点不是复制颜色，而是可核验的模板继承、来源保真、原生业务对象、真实渲染和逐页 Agent 复核。示例均为合成接口，不是正式案例答案。
 
-## 入口与资源
+## 入口与当前资源
 
-- `SKILL.md`：Agent 执行流程、调用时机、质量门槛和失败处理。
-- `scripts/inventory_inputs.py`：递归清点材料、计算 SHA-256、提取 PDF 分页文本。
-- `scripts/pptx_inventory.py`：检查母版、版式、占位符、现有页和主题关系。
-- `scripts/build_deck.py`：基于实际模板/起始稿和页级规格构建可编辑 PPTX，并生成证据映射和修改记录。
-- `scripts/audit_deck.py`：检查包完整性、页数、继承关系、越界对象、字号、图片比例、备注和证据覆盖。
-- `scripts/render_deck.py`：调用 LibreOffice 与 Poppler 生成真实 PDF/逐页 PNG，记录字体、版本及异常。
-- `scripts/check_result.py`：校验 `case_id`、原 `output_contract` 字段、结果路径与最终结构；`success` 要求构建/审计/渲染报告及当前 PPTX 哈希一致。
-- `references/`：按需读取的详细规范。
-- `examples/`：接口示意，均为合成数据，不能作为正式案例内容。
-- `tests/smoke_test.py`：现场生成合成材料，回归验证 20 个正向/负向场景。
-- `SELF_TEST.md`：本地合成样例测试范围和真实结果；不代表平台正式成绩。
+- `SKILL.md`：Agent 执行顺序、质量门槛与异常处理。
+- `scripts/prepare_run.py`：首先写合同形状的 `partial result.json`、真实输入哈希和可恢复 run state。
+- `scripts/inventory_inputs.py`、`pptx_inventory.py`：清点科研材料，读取真实母版/布局/占位符和源页对象。
+- `scripts/build_deck.py`：模板新建/起始稿适配，`replace_content`，独立图片、原生 table/chart、备注和 evidence map。
+- `scripts/migrate_deck.py`：双输入 A→B 规格重建，逐对象 `source_review`，按源 shape id 无损导出图片。
+- `scripts/audit_deck.py`：结构、越界、字号、图像比例、证据、目标模板与 requirements 审核。
+- `scripts/extract_pdf_figure.py`：按真实 PDF 页和坐标裁切，保留 crop/hash provenance。
+- `scripts/verify_evidence.py`：真实来源页、quote/hash、PPTX 图片关联、原生 visual 和逐 claim Agent 语义复核门禁。
+- `scripts/render_deck.py`：LibreOffice → PDF → PNG，记录版本、字体、哈希和异常。
+- `scripts/review_slides.py`：初始化/验证逐页 Agent 视觉记录；脚本本身不会看图。
+- `scripts/run_pipeline.py`：带 deadline 的机械首轮和 `--resume-after-review` 最终回路。
+- `scripts/check_result.py`：原 `output_contract`、真实路径和全部严格成功门禁。
+- `references/`：按需读取的当前规范。
+- `examples/`：合成 `example_only` 结构；构建器拒绝直接把规格示例当案例。
+- `tests/smoke_test.py`、`SELF_TEST.md`：当前 38 项隔离合成回归及边界，不代表官方成绩。
+
+详细规范索引：
+
+| 文件 | 用途 |
+|---|---|
+| `references/build-spec.md` | 规格字段、replace_content、图片、原生表格/图表和布局现状。 |
+| `references/cross-template-migration.md` | 双输入 JSON、逐对象决策、主题/画布边界、SmartArt/OLE 限制。 |
+| `references/evidence-spec.md` | 每 claim Agent 语义复核、图片 hash/PDF 页、扫描件例外及 native visuals。 |
+| `references/result-json.md` | 原合同、partial-first、全部路径的严格成功条件。 |
+| `references/run-requirements.example.json` | 页数、时长、备注和目标模板 path+SHA-256 的合成字段形状。 |
+| `references/artifact-budget.md` | 900 秒全局/阶段时间盒、pipeline 与 resume。 |
+| `references/selftest-schema.md` | smoke 报告字段、当前 38 项及 pending/真实成功的区别。 |
+| `references/check-result-fields.json` | 当前常见合同字段和产物路径的紧凑 partial 示例。 |
 
 ## 依赖与版本
 
@@ -29,67 +46,95 @@ pdftotext -v
 fc-list
 ```
 
-若运行环境不能联网，应先检查预装包。缺少 `python-pptx` 时不得声称已创建或审计 PPTX；缺少 LibreOffice 时保留可编辑文件及证据，状态设为 `partial` 并明确 PDF/PNG 未生成。所有工具版本以当次自动记录为准，本仓库不虚构评测环境版本。
+离线时先检查预装包。缺少 `python-pptx` 时不得声称已创建或审计 PPTX；缺少 LibreOffice 时保留实际 PPTX/证据，`status=partial` 并明确 PDF/PNG 未生成。工具版本只记录当次实际返回值。
 
-## 最小调用
+## 推荐调用：先 partial，再 full pipeline，再真实看图 resume
 
-假设 Skill 安装在 `/skills/weekly-skill`，实际输入为 `/input/case.json`、原论文、模板或起始稿。先读 `SKILL.md`，再执行：
+以下 `/input/actual-*.pptx` 都必须替换为当前输入。先读 `SKILL.md`、`references/artifact-budget.md`，从任务开始固定同一个 `RUN_DEADLINE_EPOCH`。按当前 case 生成 `run_requirements.json`，不要复制示例全零 hash。
 
 ```bash
 export SKILL_DIR=/skills/weekly-skill
 mkdir -p /app/work /app/output
+export RUN_DEADLINE_EPOCH="$(python -c 'import time; print(time.time() + 780)')"
+python "$SKILL_DIR/scripts/prepare_run.py" \
+  --case /input/case.json --input-dir /input \
+  --output-dir /app/output --work-dir /app/work \
+  --requirements /app/work/run_requirements.json \
+  --deadline-epoch "$RUN_DEADLINE_EPOCH"
 python "$SKILL_DIR/scripts/inventory_inputs.py" --input-dir /input \
   --out /app/work/input_inventory.json --text-dir /app/work/source_text
-python "$SKILL_DIR/scripts/pptx_inventory.py" --deck /input/template.pptx \
+python "$SKILL_DIR/scripts/pptx_inventory.py" --deck /input/actual-template.pptx \
   --out /app/work/template_inventory.json
 ```
 
-Agent 阅读实际材料后编写 `/app/work/deck_spec.json`。随后运行：
+Agent 阅读实际来源和模板，按 `build-spec.md` 编写当前案例 spec；双输入迁移还须先翻阅 A/B PPTX 和 PNG。随后：
 
 ```bash
-python "$SKILL_DIR/scripts/build_deck.py" --spec /app/work/deck_spec.json \
-  --template /input/template.pptx --output /app/output/presentation.pptx \
-  --report-dir /app/output/build
-python "$SKILL_DIR/scripts/audit_deck.py" --pptx /app/output/presentation.pptx \
-  --evidence /app/output/build/evidence_map.json --out /app/output/build/audit.json
-python "$SKILL_DIR/scripts/render_deck.py" --pptx /app/output/presentation.pptx \
-  --outdir /app/output/rendered
+python "$SKILL_DIR/scripts/run_pipeline.py" \
+  --case /input/case.json --input-dir /input \
+  --output-dir /app/output --work-dir /app/work \
+  --spec /app/work/deck_spec.json \
+  --template /input/actual-template.pptx \
+  --requirements /app/work/run_requirements.json \
+  --deadline-epoch "$RUN_DEADLINE_EPOCH"
+```
+
+原稿模式使用 `--starting-deck`；跨模板 A→B 同时传 `--starting-deck A --template B`。起始稿的所提供目标母版身份由 builder 以真实 path/hash 写入 `target_template`，但仍须通过 independent audit。首轮只完成机械流程并初始化 pending review，**正常返回时 result 仍为 partial**。
+
+Agent 打开每个 `/app/output/rendered/slides/slide-*.png`，完成 `/app/output/review/slide_reviews.json` 和 warning dispositions，检查 claim/native visual attestations 与原合同字段。保持首轮其它参数和同一 deadline，加：
+
+```bash
+python "$SKILL_DIR/scripts/run_pipeline.py" \
+  --case /input/case.json --input-dir /input \
+  --output-dir /app/output --work-dir /app/work \
+  --spec /app/work/deck_spec.json \
+  --template /input/actual-template.pptx \
+  --requirements /app/work/run_requirements.json \
+  --deadline-epoch "$RUN_DEADLINE_EPOCH" \
+  --resume-after-review
+```
+
+最终错误会恢复 partial。也可手工逐脚本执行；直接构建、迁移、审计和证据命令见对应 refs。所有路径的最终 check 为：
+
+```bash
 python "$SKILL_DIR/scripts/check_result.py" --case /input/case.json \
   --result /app/output/result.json --output-dir /app/output \
   --out /app/output/result_validation.json
 ```
 
-适配已有稿件时，以 `--starting-deck` 替代 `--template`，在规格中用 `source_slide` 指定被编辑的原始页。被指定页面按规格顺序重排；默认不删除未指定原页，但其证据仍需复核。只有任务允许时才启用 `prune_unspecified=true`。模板模式默认排除模板中的示例页，确有保留要求时才设置 `preserve_template_slides=true`。实际文件名与路径必须由当次输入决定，上述 `/input/template.pptx` 仅示意。
-
-## 输出约定
-
-每次正式运行至少保留：
+## 输出布局与状态
 
 ```text
 /app/output/
-├── presentation.pptx          # 可编辑、使用实际模板母版/版式
+├── presentation.pptx
 ├── build/
-│   ├── evidence_map.json      # 页—主张—来源位置
-│   ├── evidence_map.md        # 便于人工复核
-│   ├── build_report.json      # 占位符、版式替换和修改记录
-│   └── audit.json             # 自动检查；不替代视觉复核
+│   ├── evidence_map.json
+│   ├── evidence_map.md
+│   ├── build_report.json
+│   ├── audit.json
+│   ├── evidence_verification.json
+│   └── migration_report.json       # 仅双输入迁移
 ├── rendered/
 │   ├── presentation.pdf
-│   ├── slides/slide-001.png   # 实际导出的逐页图
+│   ├── slides/slide-001.png        # 每页实际 PNG
 │   ├── contact_sheet.png
 │   ├── render_report.json
 │   └── fonts.txt
-└── result.json                # 保留原合同全部字段并含 case_id
+├── review/
+│   ├── slide_reviews.json          # 初始 pending，Agent 看图后填写
+│   └── review_validation.json
+├── result.json
+└── result_validation.json
 ```
 
-失败或信息不足时允许 `partial`，但须保留实际存在的产物，指出阻塞项和未验证范围。脚本不自动编造源内容，也不把退出码为零等同于视觉检查完成。
+`build_report=success` 或 render 返回 0 都不代表完成。成功要求 build success、audit pass/review、render allowed status、独立 requirements/target audit、evidence pass、visual pass、全部当前 PPTX 哈希一致、真实 PDF/PNG 和原合同通过。任一缺失、pending 或未解决限制均为 partial。详见 `result-json.md`。
 
 ## 维护与复用
 
-脚本仅依赖公开输入格式和命令行工具；页面内容完全由当次 `deck_spec.json` 驱动。修改布局策略后，应重新执行合成样例的构建、审计、渲染与合同检查：
+页面内容完全由当次 spec 驱动，不访问组织方案例。修改布局或接口后需要重新执行合成回归并更新对应 docs：
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python tests/smoke_test.py --work-dir /tmp/academic-ppt-skill-test
 ```
 
-测试生成材料全部为合成数据，不访问组织方案例。更新后在 `SELF_TEST.md` 记录实际结果；若变更输出路径或字段，必须同步更新 `SKILL.md`、README 和示例。
+当前实际结果为 38/38；它不是自动正向成功证明。真实正向 result 是在主代理看图后另行验证的，见 `SELF_TEST.md`。提交只含 UTF-8 文本，无二进制演示文件、临时报告、符号链接或凭据。

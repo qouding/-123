@@ -1,5 +1,7 @@
 # 模板继承与版式修复
 
+> 当前完整字段见 **[`build-spec.md`](build-spec.md)**，双输入 A→B 的对象迁移见 **[`cross-template-migration.md`](cross-template-migration.md)**。`audit_deck.py --template ... --requirements ...` 会独立检查目标身份、每页布局/主题和运行要求；最终不能只凭配色或构建成功判断。
+
 ## 1. 真正的模板路径
 
 新建演示必须从 `Presentation(template_path)` 开始，新增页面通过该对象的 `slide_layouts` 添加。改稿必须从要求的 starting deck 开始，按原页 `source_slide` 修改。可编辑文本框与图片虽可由脚本添加，但其所在页仍须继承指定 `slide_master` 和 `slide_layout`。
@@ -42,7 +44,9 @@
 
 修改现有页前保存源文件哈希和页级清单。不要仅修改封面和前几页。清理旧文本/图片时遵循任务要求，不能删掉必须保留的结果、logo 或来源。使用 `prune_unspecified` 只允许来自明确规格和任务要求，构建报告必须列出删除页；默认值为 `false`。
 
-对旧稿中的 SmartArt、组合对象、公式和动画，`python-pptx` 可能保留但不能完整编辑或解释。不要假称已验证这些对象；渲染逐页检查并在限制中记录。
+`replace_content`/`action=replace` 先清理未保留对象：标题、一个副标题和一个正文锚点默认保留，其他业务对象须用 `retain_shape_ids` 明示保留；母版装饰不受影响。这只是对象删除/重建，不是旧文本、表格或 SmartArt 的自动语义迁移。保留和重建文本须进入 bullets、takeaway 或 `mapped_existing_text` 并重新核验来源。
+
+对旧稿中的 SmartArt、组合对象、公式和动画，`python-pptx` 可能保留但不能完整编辑或解释。不要假称已验证这些对象；渲染逐页检查并在限制中记录。跨模板时没有解决必需 SmartArt/OLE/公式等价物，必须保持 `partial`。
 
 ## 6. 图、字体和整册一致性
 
