@@ -8,6 +8,7 @@ Usage: PYTHONDONTWRITEBYTECODE=1 python tests/self_test.py
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sqlite3
@@ -25,7 +26,9 @@ import data_audit  # noqa: E402
 import figure_contract  # noqa: E402
 import gain_check  # noqa: E402
 import render_figure  # noqa: E402
+import run_case  # noqa: E402
 import stats_helper  # noqa: E402
+import verify_case  # noqa: E402
 import vizlib  # noqa: E402
 
 CASE = {
@@ -202,6 +205,114 @@ def test_render_figure():
             frame.to_sql("measurements", con, index=False)
         loaded = render_figure.load_table(db, "measurements")
         check("SQLite input loads the requested table", len(loaded) == 10)
+        execution = {"figures": [{"name": "figure", "original_data": source, "data": source,
+                                  "kind": "bar", "x": "g", "y": "v", "deduplicate": False}]}
+        report = verify_case.verify_plan(execution, td)
+        check("independent source-to-figure verification passes", report["ok"])
+        plot_path = out_base + ".plot_data.csv"
+        plot_data = pd.read_csv(plot_path)
+        plot_data.loc[0, "v"] = plot_data.loc[0, "v"] + 100
+        plot_data.to_csv(plot_path, index=False)
+        tampered = verify_case.verify_plan(execution, td)
+        check("negative: tampered plot data fails independent verification", not tampered["ok"])
+        heat_base = os.path.join(td, "heatmap")
+        heat_args = render_figure.parse_args(["--data", source, "--kind", "heatmap",
+                                               "--columns", "x,v", "--out", heat_base])
+        render_figure.render(heat_args)
+        heat_execution = {"figures": [{"name": "heatmap", "original_data": source, "data": source,
+                                       "kind": "heatmap", "columns": "x,v", "method": "pearson"}]}
+        heat_report = verify_case.verify_plan(heat_execution, td)
+        check("heatmap correlation and labels pass independent verification", heat_report["ok"])
+        check("heatmap export is 300 dpi", render_figure.read_png_geometry(heat_base + ".png")[2] >= 300)
+
+
+def test_run_case():
+    print("[run_case orchestration]")
+    with tempfile.TemporaryDirectory() as td:
+        source = os.path.join(td, "input.csv")
+        database = os.path.join(td, "input.sqlite")
+        pd.DataFrame({"g": ["A", "A", "B", "B"], "v": [1.0, 2.0, 3.0, 4.0]}).to_csv(source, index=False)
+        with sqlite3.connect(database) as con:
+            pd.read_csv(source).to_sql("measurements", con, index=False)
+        case = {"case_id": "RUN-1",
+                "output_contract": {"summary": "string", "key_findings": ["string"],
+                                    "confidence": "low|medium|high"},
+                "deliverables": ["figure.png", "figure.pdf", "summary.csv", "query.csv"]}
+        case_path = os.path.join(td, "case.json")
+        json.dump(case, open(case_path, "w", encoding="utf-8"))
+        plan = {"case_id": "RUN-1", "sources": [],
+                "figures": [{"name": "figure", "data": source, "kind": "bar", "x": "g", "y": "v",
+                             "error": "sd"}],
+                "tables": [{"name": "summary.csv", "data": source, "operation": "group_summary",
+                            "group": "g", "value": "v"}],
+                "queries": [{"name": "query.csv", "data": database,
+                             "sql": "SELECT g, COUNT(*) AS n FROM measurements GROUP BY g"}],
+                "result": {"summary": "B mean 4 exceeds A mean 1.5", "key_findings": ["B>A"],
+                           "confidence": "high"},
+                "uncertainty": [], "change_records": [], "visual_review": {"passed": False}}
+        plan_path = os.path.join(td, "plan.json")
+        json.dump(plan, open(plan_path, "w", encoding="utf-8"), ensure_ascii=False)
+        output, work = os.path.join(td, "output"), os.path.join(td, "work")
+        args = argparse.Namespace(case=case_path, plan=plan_path, output=output, work=work,
+                                  verify_only=False)
+        report = run_case.run(args)
+        check("orchestrator completes figure, table and query", report["metrics"]["figures_succeeded"] == 1
+              and report["metrics"]["tables_succeeded"] == 1 and report["metrics"]["queries_succeeded"] == 1)
+        check("all declared deliverables pass contract", not report["contract_failures"])
+        check("source-to-figure verification passes in orchestration", report["figure_verification_ok"])
+        check("missing visual review remains partial", report["status"] == "partial")
+        query = pd.read_csv(os.path.join(output, "query.csv"))
+        check("read-only SQLite query returns real counts", query["n"].tolist() == [2, 2])
+        plan["visual_review"] = {"passed": True, "notes": "test inspection completed"}
+        json.dump(plan, open(plan_path, "w", encoding="utf-8"), ensure_ascii=False)
+        args.verify_only = True
+        final = run_case.run(args)
+        check("verify-only finalizes ok after recorded visual review", final["status"] == "ok")
+        metrics = json.load(open(os.path.join(output, "evidence", "run_metrics.json"), encoding="utf-8"))
+        check("run metrics record actual duration and mode", metrics["mode"] == "verify_only"
+              and metrics["duration_seconds"] >= 0)
+        final_result = json.load(open(os.path.join(output, "result.json"), encoding="utf-8"))
+        check("verify-only preserves automatically discovered sources", bool(final_result["sources"]))
+        final_contract = json.load(open(os.path.join(output, "evidence", "contract_verification.json"), encoding="utf-8"))
+        check("contract evidence records the final ok status", final_contract["status_checked"] == "ok")
+
+        # A failed planned query must survive a later verify-only finalization.
+        fail_case = dict(case)
+        fail_case["deliverables"] = ["missing_query.csv"]
+        fail_case_path = os.path.join(td, "fail_case.json")
+        json.dump(fail_case, open(fail_case_path, "w", encoding="utf-8"))
+        fail_plan = {"case_id": "RUN-1", "sources": [], "figures": [], "tables": [],
+                     "queries": [{"name": "missing_query.csv", "data": database,
+                                  "sql": "SELECT * FROM absent_table"}],
+                     "result": plan["result"], "visual_review": {"passed": False}}
+        fail_plan_path = os.path.join(td, "fail_plan.json")
+        json.dump(fail_plan, open(fail_plan_path, "w", encoding="utf-8"))
+        fail_output, fail_work = os.path.join(td, "fail_output"), os.path.join(td, "fail_work")
+        fail_args = argparse.Namespace(case=fail_case_path, plan=fail_plan_path,
+                                       output=fail_output, work=fail_work, verify_only=False)
+        run_case.run(fail_args)
+        fail_plan["visual_review"] = {"passed": True}
+        json.dump(fail_plan, open(fail_plan_path, "w", encoding="utf-8"))
+        fail_args.verify_only = True
+        fail_final = run_case.run(fail_args)
+        failed_result = json.load(open(os.path.join(fail_output, "result.json"), encoding="utf-8"))
+        check("negative: verify-only cannot erase a failed query", fail_final["status"] == "partial"
+              and bool(failed_result["failed_steps"]))
+
+        # Invalid figure arguments are isolated; a later valid figure still runs.
+        isolate_plan = {"case_id": "RUN-1", "sources": [], "tables": [], "queries": [],
+                        "figures": [{"name": "invalid", "data": source, "kind": "line", "x": "g", "y": "v"},
+                                    {"name": "valid_hist", "data": source, "kind": "histogram", "column": "v"}],
+                        "result": plan["result"], "visual_review": {"passed": False}}
+        isolate_plan_path = os.path.join(td, "isolate_plan.json")
+        json.dump(isolate_plan, open(isolate_plan_path, "w", encoding="utf-8"))
+        isolate_args = argparse.Namespace(case=case_path, plan=isolate_plan_path,
+                                          output=os.path.join(td, "isolate_output"),
+                                          work=os.path.join(td, "isolate_work"), verify_only=False)
+        isolate = run_case.run(isolate_args)
+        check("invalid figure is isolated without stopping later figures",
+              isolate["metrics"]["figures_succeeded"] == 1 and
+              os.path.isfile(os.path.join(td, "isolate_output", "valid_hist.png")))
 
 
 def main():
@@ -212,6 +323,7 @@ def main():
     test_figure_contract()
     test_stats_helper()
     test_render_figure()
+    test_run_case()
     print(f"\n{FAIL} failures, {PASS + FAIL} assertions")
     return 1 if FAIL else 0
 
