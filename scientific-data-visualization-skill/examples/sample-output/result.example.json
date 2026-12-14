@@ -11,9 +11,9 @@
     {"claim": "yield_B mean=51.8%, SD=0.9, n=3", "source_file": "material/synthetic-data.csv", "locator": "run=B, replicates 1-3"},
     {"claim": "catalyst loading absent", "source_file": "material/synthetic-data.csv", "locator": "catalyst_loading column"}
   ],
-  "limitations": ["catalyst loading not reported"],
+  "limitations": ["catalyst loading not reported", "visual review at target physical size has not been recorded as passed"],
   "confidence": "medium",
-  "status": "ok",
+  "status": "partial",
   "sources": ["material/synthetic-material.md", "material/synthetic-data.csv"],
   "uncertainty": ["No significance test was performed; the example demonstrates descriptive comparison only."],
   "change_records": []
