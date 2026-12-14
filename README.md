@@ -39,3 +39,13 @@
 入口文件：[`academic-ppt-template-skill/SKILL.md`](academic-ppt-template-skill/SKILL.md)
 
 说明：真实母版/版式继承、页级证据映射、可编辑 PPTX 构建、PDF/PNG 渲染与 20 项合成回归自测；不包含正式案例预制答案。
+
+## 学术 PPT 生成与编辑（ppt-6ad93034）
+
+→ 作品目录：[`agentic-science-playground/ppt-6ad93034-academic-presentation-skill/`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/)
+
+入口文件：[`SKILL.md`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/SKILL.md)
+
+验证记录：[`VALIDATION.md`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/VALIDATION.md)
+
+说明：证据约束的页级规划、真实模板生成、起始稿局部编辑、证据/视觉/成稿哈希绑定、原始输出合同校验、PDF/PNG 渲染与版本 diff；含 9 项合成回归测试，不包含正式案例答案或平台分数承诺。
