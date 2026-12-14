@@ -245,15 +245,35 @@ analysis — it is deterministic, records provenance + change log, runs
 assumption-checked tests, renders figures and writes `report.md` +
 `analysis_summary.json`.
 
-1. Copy it next to your work and write a `config.json`. Take `type`, `target`
-   and `id_columns` from the actual case; do not guess a numeric target from
-   column order. Set `output_dir` directly to `/app/output` so draft evidence
-   and final evidence refer to the same files:
+1. Start with the case initializer; it never guesses a target or modifies source
+   data. It saves `case_inventory.json`, a conservative configuration, raw
+   contract and an honest partial result with the real `case_id`:
+
+```bash
+python3 <skill_dir>/scripts/prepare_case.py \
+  --case /input/case.json --task /input/task.md --input-root /input \
+  --work /app/work --output /app/output
+```
+
+   Read `/app/work/prepared_config.json` and `case_inventory.json` together with
+   `task.md` and the data dictionary. Confirm `input.path/table`, `type`, `target`,
+   `id_columns`, and each requested SQL query; keep `/app/output` as `output_dir`.
+   Re-running initialization preserves an existing `result.json`.
+
+2. Add explicit task-specific SQL to `task.queries`. Each query is executed on
+   the original database through a read-only, query-only connection; a failed
+   query is recorded without hiding successful queries. Do not run a query just
+   because an example contains one:
 
 ```json
 {
-  "input": {"path": "/input/data.csv", "type": "auto", "table": null},
-  "task": {"type": "regression", "target": "<column>", "id_columns": []},
+  "input": {"path": "/input/data.db", "type": "sqlite", "table": "<actual_table>"},
+  "task": {
+    "type": "regression", "target": "<column>", "id_columns": [],
+    "queries": [{"name": "required_aggregate",
+                  "purpose": "specific requirement from task.md",
+                  "sql": "SELECT group_column, AVG(value_column) AS mean_value FROM <actual_table> GROUP BY group_column"}]
+  },
   "cleaning": {"drop_duplicates": false, "missing_policy": "report",
                "outlier_method": "iqr", "outlier_threshold": 1.5,
                "outlier_policy": "report"},
@@ -261,30 +281,31 @@ assumption-checked tests, renders figures and writes `report.md` +
 }
 ```
 
-2. Run: `python3 <skill_dir>/scripts/run_analysis.py --config config.json`
-   (use the actual skill directory path from step 1, not a literal
-   `scripts/...` relative path). The script writes its exact executed copy to
-   `/app/output/scripts/run_analysis.py`, plus the report, figures and data.
-3. Read `analysis_summary.json`, `report.md` and `result_draft.json`. The script
-   has already written `result_draft.json` with the full verifiable envelope
-   pre-filled. Copy it to `/app/output/result.json` **without moving the other
-   artifacts**, set the real `case_id`, merge in every `output_contract` field,
-   and confirm `status`. Verify that each relative path in `evidence` exists
-   under `/app/output`; a complete JSON with broken evidence links is not done.
-4. Check completeness with `scripts/validate_result.py` (see the
-   contract-compliance loop above) and fix any missing fields.
+3. Run `python3 <skill_dir>/scripts/run_analysis.py --config /app/work/prepared_config.json`.
+   The script writes its exact executed copy to `/app/output/scripts/run_analysis.py`,
+   plus the report, figures, cleaned data, and `queries/*.sql` + `queries/*.csv`.
+4. Read `analysis_summary.json`, `report.md` and `result_draft.json`. Copy the
+   draft to `/app/output/result.json` **without moving other artifacts**, set the
+   real `case_id`, merge every `output_contract` field, and confirm `status`.
+5. Run both checks and fix every issue before finishing:
 
-Two scripts and two templates ship with this skill:
+```bash
+python3 <skill_dir>/scripts/validate_result.py \
+  --result /app/output/result.json --case /input/case.json
+python3 <skill_dir>/scripts/verify_delivery.py --output-dir /app/output
+```
 
-- `scripts/run_analysis.py` — the analysis pipeline (provenance → cleaning →
-  statistics → figures → report → `result_draft.json`).
-- `scripts/validate_result.py` — the completeness checker for `result.json`.
-- `templates/result_template.json` — a manual fallback skeleton for `result.json`
-  when the script is not used.
+The four bundled scripts are:
 
-If the task needs something the script does not cover (a specific SQL query, a
-classifier, a custom chart), write that part yourself but keep the same
-record-everything discipline.
+- `prepare_case.py` — input/SQLite/contract inventory and early partial result;
+- `run_analysis.py` — read-only SQL + clean/describe/statistics/figures/report;
+- `validate_result.py` — fail-closed schema/field-type/case-ID checks;
+- `verify_delivery.py` — evidence existence and path containment, source hashes,
+  cleaned/query row counts, SQL preservation, status/task consistency and R²
+  report-backfill checks. It complements rather than replaces schema validation.
+
+If the task needs something the scripts do not cover (a classifier or custom
+chart), implement that part but keep the same evidence and failure discipline.
 
 ## Failure handling (recognize and respond, never fabricate)
 
@@ -318,8 +339,11 @@ record-everything discipline.
 6. Do figures have labeled axes/units and match the claim?
 7. Are missing data, outliers, duplicates, failed steps and assumptions
    explicitly stated (no silent changes)?
-8. Are final results and every referenced report, figure, table and code file
-   present under `/app/output`, with `result.json` at its root?
+8. Do SQL entries include purpose, exact SQL, row counts and result CSVs (or an
+   explicit failure)? Are failed tasks marked partial instead of hidden?
+9. Are final results and every referenced report, figure, table and code file
+   present under `/app/output`, with `result.json` at its root, and does
+   `verify_delivery.py` report no issues?
 
 ## Boundaries
 

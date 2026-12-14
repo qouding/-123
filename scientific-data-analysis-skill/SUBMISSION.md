@@ -13,8 +13,9 @@
 **核心交付是 `SKILL.md` 加一个经过实测的通用分析脚本。**
 
 - **`SKILL.md`**：定义一条强制有序、逐步留痕的分析流程。每一步都要求记录输入、规则、结果与状态；清洗默认「只报告、不静默改动」，任何删行/填补/去重都必须写明规则和行数影响；统计检验先做前提校验（正态性 Shapiro、方差齐性 Levene、样本量、多重比较），再据数据结构选择 Student t / Welch t / Mann-Whitney U / one-way ANOVA / Kruskal-Wallis / OLS 回归，并报告检验名、统计量、自由度与 p 值；图表按数据形态与结论意图选型并标注轴与单位；报告数字从计算对象回填，保证正文、表格、图形同源。
-- **`scripts/run_analysis.py`**：确定性、自包含（仅 numpy/pandas/scipy/matplotlib/seaborn）的参考流水线。读入 CSV 或 SQLite 表，产出 provenance（SHA-256、shape、dtype）、字段对齐、清洗与变更日志、描述统计、假设校验后的推断统计（含效应量 Cohen's d / η² / rank ε² 与组均值、回归系数的 95% CI）、图（直方图/箱线/散点/相关热力图）与 `report.md` + `analysis_summary.json`，并逐段容错（失败记录在案、不整体中断）；同时自动生成 **`result_draft.json`**（预填完整 result 信封：inputs/cleaning/results/evidence/change_records/uncertainty/anomalies），Agent 只需补 `case_id` 与契约字段。
-- **`scripts/validate_result.py`**：结果完整性校验器。抽取 `output_contract` 字段清单后，逐字段核对 `result.json`（有效 JSON、`case_id` 非空、`status` 合法、每个必需字段存在且非空），缺哪个字段明确报出，避免「partial」收尾。
+- **`scripts/prepare_case.py`**：读取实际 case、任务与 SQLite 表结构，输出输入哈希、字段清单和原始契约，生成保守配置，并以真实 `case_id` 先保存 `partial` 结果。任务目标、字段与 SQL 由 Agent 依据 `task.md` 和数据字典确认，不按列序猜测；重复初始化不会覆盖已有结果。
+- **`scripts/run_analysis.py`**：确定性、自包含（仅 numpy/pandas/scipy/matplotlib/seaborn）的参考流水线。读入 CSV 或只读 SQLite 表，按题意执行 `task.queries`，每项保存原始 SQL、SQL 哈希、结果 CSV、行数与失败原因；单一查询失败不掩盖其他查询。产出 provenance（SHA-256、shape、dtype）、字段对齐、清洗与变更日志、描述统计、假设校验后的推断统计（含效应量 Cohen's d / η² / rank ε² 与组均值、回归系数的 95% CI）、图（直方图/箱线/散点/相关热力图）与 `report.md` + `analysis_summary.json`，并逐段容错；同时自动生成 **`result_draft.json`**，Agent 只需核对 `case_id` 与契约字段。
+- **`scripts/validate_result.py` + `scripts/verify_delivery.py`**：前者契约不可读、真实 `case_id` 不符、必需字段缺失或类型不符时拒绝通过；后者核对证据路径与文件存在性、源文件哈希、清洗和查询结果行数、保存 SQL、任务/状态一致性及回归 R² 报告回填。二者互补，不将「文件存在」混同于「所有科学结论均正确」。
 - **`templates/report_template.md` + `templates/result_template.json`**：脚本未覆盖场景下的人工报告骨架与 `result.json` 骨架，保证可复核格式一致。
 - **`examples/` + `README.md`**：最小调用示例与「示意输出」（明确标注为示例），以及独立的使用/依赖/边界说明。
 
@@ -24,10 +25,10 @@
 
 **可核验性**是本作品相对裸 Agent 的主要增益：裸 Agent 往往只给结论，本 Skill 强制保留原始快照、规则表、变更日志、代码与版本，使任何数字都能回到数据行重算。
 
-**正确性**：参考脚本已在公开的 UCI Concrete（1030 行）、Iris（150 行）、Wine（178 行）三个数据集上实测通过，关键结果与文献一致——例如 Concrete 全模型 OLS 的 R²≈0.616、Cement 系数≈0.1198（t≈14.1）、Age 系数≈0.114（t≈21.0）；Iris/Wine 按特征自动在 ANOVA 与 Kruskal-Wallis 间正确选择，均得到与已知物种/酒类显著差异一致的结果。这些是本地自查，不是平台打分的替代。
+**正确性**：参考脚本已在公开的 UCI Concrete（1030 行）、Iris（150 行）、Wine（178 行）三个数据集上完成本地运行。Concrete 全模型 OLS 的本次计算结果为 R²≈0.61546、Cement 系数≈0.11979、Age 系数≈0.11423；Iris/Wine 根据组内正态性与 Levene 检查选择参数或非参数检验，并输出效应量与置信区间。这些是本地计算检查，不冒充平台案例成绩或文献结论。
 
-**效率**：预置脚本把「写代码—调试—重跑」的多轮模型请求压缩为「写一份 config + 跑一次脚本」，显著减少改代码、补字段与端到端耗时。
+**效率**：初始化与主脚本将案例盘点、契约提取、重复使用的分析代码和结果封装为可复用入口，减少 Agent 每一步重新编写通用代码的需要。实际质量和效率增益仍由平台与基础 Agent 的相同条件对照决定，本提交不宣称未经测得的提升数值。
 
-**完整性**：`validate_result.py` 把「结果缺字段」这种最常见的扣分点变成可机械检查的闭环——先抽契约字段清单、逐字段映射、再自动校验、缺则补齐；未读取到契约、真实 `case_id` 不符或类型不符时会拒绝通过。脚本将报告、图、清洗表、执行代码与结果草稿统一输出到 `/app/output`，避免证据路径失效；导入失败和部分步骤失败也生成标明限制的结果与报告。附 `tests/self_test.py`，以 14 项合成输入回归检查覆盖读入、清洗、检验选择、缺失组、校正 p 值、证据路径和失败分支，降低修改引入回归的概率。
+**完整性与稳定性**：报告、图、清洗表、执行代码和结果草稿统一输出至 `/app/output`。`tests/self_test.py` 现含 20 项合成输入检查，覆盖读入、清洗、检验选择、校正 p 值、契约嵌套字段、非法 SQL/失败查询、错误表名、证据路径、初始化防覆盖和相同配置的重复执行一致性。所有测试只验证实现，不是正式 benchmark 答案或得分承诺。
 
 **增益验证方式**：由平台统一固定案例、以基础 Agent 与加载本 Skill 的 Agent 做相同输入对照得出；本提交不自行提供隐藏测试或白板，也不预设答案。文字自述不能替代实际运行证据，最终以平台运行记录为准。

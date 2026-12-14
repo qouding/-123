@@ -23,14 +23,22 @@
   },
   "results": {
     "describe": {},
-    "statistics": {}
+    "statistics": {},
+    "queries": [
+      {"name": "<task query name>", "purpose": "<case requirement>",
+       "status": "ok | failed", "sql": "<exact SQL>",
+       "sql_file": "queries/<name>.sql", "rows": 0,
+       "result": "queries/<name>.csv", "error": "<only if failed>"}
+    ]
   },
   "evidence": {
     "script": "<relative path to the script/code>",
     "analysis_summary": "<relative path to analysis_summary.json>",
     "report": "<relative path to report.md>",
     "cleaned_data": "<relative path to cleaned data>",
-    "figures": ["<relative path ...>"]
+    "figures": ["<relative path ...>"],
+    "queries": ["queries/<name>.csv"],
+    "query_sql": ["queries/<name>.sql"]
   },
   "change_records": [
     {"step": "<step name>", "rule": "<rule/method>", "impact": "<rows_before -> rows_after, columns>"}

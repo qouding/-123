@@ -19,6 +19,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_analysis as ra  # noqa: E402
+import prepare_case as pc  # noqa: E402
+import verify_delivery as vd  # noqa: E402
 
 
 class AnalysisTests(unittest.TestCase):
@@ -146,6 +148,124 @@ def run_main_config(config):
     finally:
         sys.argv = old
         os.unlink(cfg_path)
+
+
+class WorkflowTests(unittest.TestCase):
+
+    @staticmethod
+    def make_database(path):
+        import sqlite3
+        with sqlite3.connect(path) as con:
+            con.execute("CREATE TABLE observations (x REAL, y REAL)")
+            con.executemany("INSERT INTO observations VALUES (?, ?)",
+                            [(i, 2 * i + (i % 3)) for i in range(1, 13)])
+
+    def test_task_sql_is_readonly_and_integrated_into_draft(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "study.db"
+            self.make_database(db)
+            out = Path(td) / "out"
+            cfg = {"input": {"path": str(db), "type": "sqlite",
+                             "table": "observations"},
+                   "task": {"type": "regression", "target": "y", "queries": [
+                       {"name": "high_x", "purpose": "synthetic query check",
+                        "sql": "SELECT * FROM observations WHERE x >= 10 ORDER BY x"},
+                       {"name": "bad_query", "sql": "SELECT * FROM missing_table"},
+                   ]}, "output_dir": str(out)}
+            self.assertEqual(run_main_config(cfg), 0)  # partial, not a hard process failure
+            draft = json.loads((out / "result_draft.json").read_text())
+            self.assertEqual(draft["status"], "partial")
+            good, bad = draft["results"]["queries"]
+            self.assertEqual((good["status"], good["rows"]), ("ok", 3))
+            self.assertEqual(bad["status"], "failed")
+            for rel in draft["evidence"]["queries"] + draft["evidence"]["query_sql"]:
+                self.assertTrue((out / rel).is_file(), rel)
+            self.assertIn("Task-specific queries", (out / "report.md").read_text())
+            # Read-only execution must leave source database content untouched.
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 12)
+
+    def test_sql_mutation_is_rejected_even_inside_with(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "study.db"
+            self.make_database(db)
+            cfg = {"input": {"path": str(db)},
+                   "task": {"queries": [{"name": "attempt_write",
+                                         "sql": "WITH doomed AS (SELECT 1) DELETE FROM observations"}]}}
+            log = []
+            records = ra.run_sql_queries(cfg, td, log)
+            self.assertEqual(records[0]["status"], "failed")
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 12)
+
+    def test_wrong_configured_table_fails_instead_of_substitution(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "study.db"
+            self.make_database(db)
+            with self.assertRaisesRegex(ValueError, "configured table not found"):
+                ra.read_table({"input": {"path": str(db), "table": "other"}}, [])
+
+    def test_prepare_case_creates_partial_and_preserves_existing_result(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "input"
+            root.mkdir()
+            self.make_database(root / "study.db")
+            case = {"case_id": "synthetic-case", "output_contract": {
+                "type": "object", "required": ["case_id", "status", "results"],
+                "properties": {"case_id": {"type": "string"}, "status": {"type": "string"},
+                               "results": {"type": "object"}}}}
+            (root / "case.json").write_text(json.dumps(case), encoding="utf-8")
+            (root / "task.md").write_text("# Synthetic requirement\nUse one table.\n",
+                                          encoding="utf-8")
+            work, output = Path(td) / "work", Path(td) / "output"
+            summary = pc.prepare(root / "case.json", root / "task.md", root, work, output)
+            self.assertEqual(summary["required_paths"], 3)
+            partial = json.loads((output / "result.json").read_text())
+            self.assertEqual(partial["case_id"], "synthetic-case")
+            self.assertEqual(partial["status"], "partial")
+            inventory = json.loads((output / "case_inventory.json").read_text())
+            db_record = next(f for f in inventory["files"] if f["extension"] == ".db")
+            self.assertEqual(db_record["sqlite"]["tables"][0]["name"], "observations")
+            sentinel = {"case_id": "synthetic-case", "status": "ok", "keep": True}
+            (output / "result.json").write_text(json.dumps(sentinel), encoding="utf-8")
+            pc.prepare(root / "case.json", root / "task.md", root, work, output)
+            self.assertEqual(json.loads((output / "result.json").read_text()), sentinel)
+
+    def test_delivery_verifier_catches_missing_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "input.csv"
+            pd.DataFrame({"x": [1.0, 2.1, 3.0, 4.2, 5.0, 6.1, 7.0, 8.2],
+                          "g": ["a"] * 4 + ["b"] * 4}).to_csv(source, index=False)
+            out = Path(td) / "out"
+            cfg = {"input": {"path": str(source)},
+                   "task": {"type": "classification", "target": "g"},
+                   "output_dir": str(out)}
+            self.assertEqual(run_main_config(cfg), 0)
+            draft = json.loads((out / "result_draft.json").read_text())
+            draft["case_id"] = "synthetic"
+            (out / "result.json").write_text(json.dumps(draft), encoding="utf-8")
+            checked = vd.verify(out)
+            self.assertTrue(checked["complete"], checked["issues"])
+            (out / "report.md").unlink()
+            checked = vd.verify(out)
+            self.assertFalse(checked["complete"])
+            self.assertTrue(any("report" in issue for issue in checked["issues"]))
+
+    def test_repeated_summary_is_deterministic(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "data.csv"
+            pd.DataFrame({"x": [1, 2, 3, 4, 5, 6, 7, 8],
+                          "g": ["a"] * 4 + ["b"] * 4}).to_csv(source, index=False)
+            out = Path(td) / "out"
+            cfg = {"input": {"path": str(source)},
+                   "task": {"type": "classification", "target": "g"},
+                   "output_dir": str(out)}
+            self.assertEqual(run_main_config(cfg), 0)
+            first = (out / "analysis_summary.json").read_bytes()
+            self.assertEqual(run_main_config(cfg), 0)
+            self.assertEqual(first, (out / "analysis_summary.json").read_bytes())
 
 
 class ValidatorTests(unittest.TestCase):

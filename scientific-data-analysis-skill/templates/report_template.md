@@ -36,13 +36,16 @@
 - Results: `<statistic, df, p-value, effect size if available>`
 - Conclusion: `<interpretation at α = ...>`
 
-## 6. Figures
+## 6. Task-specific query results
+- `<query name and purpose>: <exact SQL path>, <result CSV path>, <rows>`; failure: `<if any>`
+
+## 7. Figures
 - `<figure>: <file path> — what it shows and why this chart type>`
 
-## 7. Limitations, uncertainty and anomalies
+## 8. Limitations, uncertainty and anomalies
 - `<missing data, failed queries, unexplained results, assumptions, out-of-scope parts>`
 
-## 8. Reproducibility
+## 9. Reproducibility
 - Code/script: `<path>`
 - Environment: `<python version, key packages>`
 - Command to rerun: `<command>`

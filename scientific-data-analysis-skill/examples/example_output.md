@@ -56,6 +56,7 @@ output_dir/
       }
     ]
   },
+  "queries": [],
   "report": "report.md",
   "result_draft": "result_draft.json"
 }
@@ -64,4 +65,6 @@ output_dir/
 The script also writes `result_draft.json` with the full envelope
 (`inputs`/`cleaning`/`results`/`evidence`/`change_records`/`uncertainty`/
 `anomalies`). Copy it to `result.json`, set `case_id`, and merge in the case's
-`output_contract` fields, then check with `scripts/validate_result.py`.
+`output_contract` fields, then run both `scripts/validate_result.py` and
+`scripts/verify_delivery.py`. When `task.queries` is non-empty, also retain the
+executed `queries/*.sql` and result `queries/*.csv` (or explicit failure records).

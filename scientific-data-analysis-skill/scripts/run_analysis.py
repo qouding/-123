@@ -37,7 +37,11 @@ config.json (all keys optional except input.path):
   "task": {
     "type": "auto",                    # "auto" | "regression" | "classification" | "describe"
     "target": null,                    # target column name; null = auto-detect
-    "id_columns": []                   # columns to exclude from analysis (e.g. sample id)
+    "id_columns": [],                  # columns to exclude from analysis (e.g. sample id)
+    "queries": [                       # optional, SQLite only; executed read-only
+      {"name": "named_query", "purpose": "case requirement",
+       "sql": "SELECT ..."}
+    ]
   },
   "cleaning": {
     "drop_duplicates": false,          # only exact duplicate rows; false = report only
@@ -55,9 +59,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import traceback
+from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
@@ -118,6 +125,19 @@ def detect_type(path):
     return "csv"
 
 
+def _open_sqlite_ro(path):
+    """Open an existing database read-only; never create or mutate it."""
+    import sqlite3
+    uri = "file:" + quote(str(Path(path).resolve()), safe="/") + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    con.execute("PRAGMA query_only = ON")
+    return con
+
+
+def _quote_identifier(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 def _looks_like_dictionary(name):
     """Heuristic: does this SQLite table name suggest a data dictionary?"""
     low = str(name).lower().replace("_", "").replace("-", "").replace(" ", "")
@@ -174,8 +194,7 @@ def read_table(cfg, log):
 
     field_dict = None
     if itype == "sqlite":
-        import sqlite3
-        con = sqlite3.connect(path)
+        con = _open_sqlite_ro(path)
         cur = con.cursor()
         tables = [r[0] for r in cur.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -185,13 +204,17 @@ def read_table(cfg, log):
         counts = {}
         for t in tables:
             try:
-                counts[t] = int(cur.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0])
+                counts[t] = int(cur.execute(
+                    f"SELECT COUNT(*) FROM {_quote_identifier(t)}").fetchone()[0])
             except Exception:  # noqa: BLE001
                 counts[t] = None
         table = cfg["input"].get("table")
         if table is not None and table not in tables:
             matches = [t for t in tables if t.lower() == str(table).lower()]
-            table = matches[0] if matches else None
+            if matches:
+                table = matches[0]
+            else:
+                raise ValueError(f"configured table not found: {table}; tables={tables}")
         dict_like = [t for t in tables if _looks_like_dictionary(t)]
         if table is None:
             candidates = [t for t in tables if t not in dict_like] or tables
@@ -200,10 +223,11 @@ def read_table(cfg, log):
             raise ValueError("SQLite file contains no usable table")
         dict_table = next((t for t in tables
                            if t != table and _looks_like_dictionary(t)), None)
-        df = pd.read_sql_query(f'SELECT * FROM "{table}"', con)
+        df = pd.read_sql_query(f"SELECT * FROM {_quote_identifier(table)}", con)
         if dict_table:
             try:
-                ddf = pd.read_sql_query(f'SELECT * FROM "{dict_table}"', con)
+                ddf = pd.read_sql_query(
+                    f"SELECT * FROM {_quote_identifier(dict_table)}", con)
                 field_dict = _parse_field_dictionary(ddf)
             except Exception as exc:  # noqa: BLE001
                 log.append({"stage": "import", "status": "noted",
@@ -278,6 +302,63 @@ def read_table(cfg, log):
                                               "unparseable_cells": n_lost}})
     src["import_changes"] = import_changes
     return df, src, field_dict
+
+
+def run_sql_queries(cfg, out_dir, log):
+    """Execute explicit task queries read-only and retain SQL, rows and failures."""
+    queries = cfg.get("task", {}).get("queries", [])
+    if not queries:
+        return []
+    query_dir = os.path.join(out_dir, "queries")
+    os.makedirs(query_dir, exist_ok=True)
+    records = []
+    used_names = set()
+    try:
+        con = _open_sqlite_ro(cfg["input"]["path"])
+    except Exception as exc:  # noqa: BLE001 - every requested query depends on it
+        log.append({"stage": "sql_connection", "status": "failed",
+                    "error": f"{type(exc).__name__}: {exc}"})
+        return [{"name": str(q.get("name", f"query_{i}")), "status": "failed",
+                 "sql": q.get("sql"), "error": str(exc)}
+                for i, q in enumerate(queries, 1)]
+    try:
+        for i, query in enumerate(queries, 1):
+            raw_name = str(query.get("name") or f"query_{i}")
+            stem = "".join(c if c.isalnum() or c in "_-" else "_" for c in raw_name)[:64]
+            stem = stem.strip("_") or f"query_{i}"
+            base, suffix = stem, 2
+            while stem in used_names:
+                stem, suffix = f"{base}_{suffix}", suffix + 1
+            used_names.add(stem)
+            sql = query.get("sql")
+            sql_rel = f"queries/{stem}.sql"
+            sql_abs = os.path.join(out_dir, sql_rel)
+            record = {"name": raw_name, "purpose": query.get("purpose"),
+                      "sql": sql, "sql_file": sql_rel}
+            with open(sql_abs, "w", encoding="utf-8") as fh:
+                fh.write(str(sql or "") + "\n")
+            try:
+                if not isinstance(sql, str) or not sql.strip():
+                    raise ValueError("query.sql must be a non-empty string")
+                # Query-only SQLite also blocks writes hidden inside a WITH clause.
+                if not re.match(r"^\s*(?:--[^\n]*\n\s*|/\*.*?\*/\s*)*"
+                                r"(?:SELECT|WITH|EXPLAIN)\b", sql, re.I | re.S):
+                    raise ValueError("only SELECT/WITH/EXPLAIN queries are allowed")
+                frame = pd.read_sql_query(sql, con)
+                result_rel = f"queries/{stem}.csv"
+                frame.to_csv(os.path.join(out_dir, result_rel), index=False)
+                record.update({"status": "ok", "rows": int(len(frame)),
+                               "columns": [str(c) for c in frame.columns],
+                               "result": result_rel,
+                               "sql_sha256": hashlib.sha256(sql.encode("utf-8")).hexdigest()})
+            except Exception as exc:  # noqa: BLE001 - one query must not hide others
+                record.update({"status": "failed", "error": str(exc)})
+                log.append({"stage": f"sql:{raw_name}", "status": "failed",
+                            "error": str(exc)})
+            records.append(record)
+    finally:
+        con.close()
+    return records
 
 
 def infer_dtypes(df):
@@ -488,10 +569,12 @@ def group_comparison(df, target, numeric_cols, log):
             else:
                 norm[str(g)] = {"note": "n<3, normality not tested"}
         rec["normality_shapiro"] = norm
-        if all(len(gd) > 1 for gd in gdata):
+        if all(len(gd) > 1 and gd.nunique() > 1 for gd in gdata):
             lev = stats.levene(*gdata)
             rec["levene"] = {"W": _num(lev.statistic), "p": _num(lev.pvalue),
                              "equal_var(p>0.05)": bool(lev.pvalue > 0.05)}
+        elif all(len(gd) > 1 for gd in gdata):
+            rec["levene"] = {"note": "zero within-group variance; Levene not testable"}
         all_normal = all(norm.get(str(g), {}).get("normal(p>0.05)", False)
                          for g in group_labels)
         equal_var = rec.get("levene", {}).get("equal_var(p>0.05)", False)
@@ -875,11 +958,25 @@ def render_report(ctx, log, out_dir):
             A(f"| {f} | {v.get('n', 'n/a')} | {_fmt(v.get('pearson_r'))} | {_fmt(v.get('pearson_p'))} "
               f"| {_fmt(v.get('spearman_rho'))} | {_fmt(v.get('spearman_p'))} |")
         A("")
-    A("## 6. Figures")
+    A("## 6. Task-specific queries")
+    if ctx.get("queries"):
+        for query in ctx["queries"]:
+            A(f"### {query.get('name')}")
+            A(f"- Status: **{query.get('status')}**; SQL: `{query.get('sql_file')}`")
+            if query.get("status") == "ok":
+                A(f"- Rows: {query.get('rows')}; result: `{query.get('result')}`")
+            else:
+                A(f"- Failure: {query.get('error', 'unknown error')}")
+            A(f"- Purpose: {query.get('purpose') or 'not stated'}")
+            A("")
+    else:
+        A("_No task-specific queries configured._")
+        A("")
+    A("## 7. Figures")
     for f in ctx["figures"]:
         A(f"- ![{f['description']}]({f['file']})")
     A("")
-    A("## 7. Failures and caveats")
+    A("## 8. Failures and caveats")
     failures = [e for e in log if e.get("status") == "failed"]
     if failures:
         for e in failures:
@@ -917,7 +1014,7 @@ def main():
               "source": {}, "field_dictionary": {},
               "cleaning": {"missing": {}, "duplicates": {}, "outliers": {}},
               "change_log": [], "describe": {}, "statistics": {},
-              "figures": [], "task_type": "unknown", "target": None}
+              "queries": [], "figures": [], "task_type": "unknown", "target": None}
 
     loaded = _safe(lambda: read_table(cfg, log), "import", log)
     if loaded is None:
@@ -930,6 +1027,7 @@ def main():
     df, src, field_dict = loaded
 
     result["source"] = src
+    result["queries"] = _safe(lambda: run_sql_queries(cfg, out_dir, log), "sql_queries", log) or []
     result["shape"] = {"rows": int(len(df)), "columns": int(df.shape[1])}
     numeric, categorical, other = infer_dtypes(df)
     result["dtypes"] = {c: str(df[c].dtype) for c in df.columns}
@@ -1135,6 +1233,7 @@ def write_result_draft(out_dir, result, log):
         "results": {
             "describe": result.get("describe", {}),
             "statistics": result.get("statistics", {}),
+            "queries": result.get("queries", []),
         },
         "evidence": {
             "script": result.get("script"),
@@ -1142,6 +1241,9 @@ def write_result_draft(out_dir, result, log):
             "report": result.get("report"),
             "cleaned_data": result.get("cleaned_data"),
             "figures": [f.get("file") for f in result.get("figures", [])],
+            "queries": [q.get("result") for q in result.get("queries", [])
+                        if q.get("status") == "ok"],
+            "query_sql": [q.get("sql_file") for q in result.get("queries", [])],
         },
         "change_records": change_records,
         "uncertainty": uncertainty,

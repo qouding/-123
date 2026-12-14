@@ -10,7 +10,8 @@
   "task": {
     "type": "regression",
     "target": "target_column",
-    "id_columns": ["sample_id"]
+    "id_columns": ["sample_id"],
+    "queries": []
   },
   "cleaning": {
     "drop_duplicates": false,
