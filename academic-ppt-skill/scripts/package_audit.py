@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Audit the runtime delivery contract without certifying scientific quality."""
+"""Audit actual runtime artifacts and the original case contract, without fixed deck/PDF names."""
 
 import argparse
 import json
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,11 +32,61 @@ def contract_fields(contract):
     return []
 
 
+def resolve(value, output):
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    path = path if path.is_absolute() else output / path
+    try:
+        path = path.expanduser().resolve()
+        path.relative_to(output)
+    except (ValueError, OSError):
+        return None
+    return path if path.is_file() else None
+
+
+def nested_artifact(value, output, suffix, keys=None):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if keys is None or key in keys:
+                if isinstance(item, str) and item.lower().endswith(suffix):
+                    found = resolve(item, output)
+                    if found:
+                        return found
+                if isinstance(item, dict) and isinstance(item.get("path"), str):
+                    found = resolve(item["path"], output)
+                    if found and found.name.lower().endswith(suffix):
+                        return found
+            found = nested_artifact(item, output, suffix, keys)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = nested_artifact(item, output, suffix, keys)
+            if found:
+                return found
+    return None
+
+
+def discover(output, result, suffix, preferred=None, keys=None):
+    if preferred:
+        found = resolve(preferred, output)
+        if found:
+            return found
+    found = nested_artifact(result, output, suffix, keys)
+    if found:
+        return found
+    candidates = sorted(output.rglob(f"*{suffix}"), key=lambda p: (len(p.relative_to(output).parts), str(p)))
+    return candidates[0] if candidates else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", required=True)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--deck", help="Optional actual deck path override")
+    parser.add_argument("--pdf", help="Optional actual PDF path override")
     args = parser.parse_args()
     case = load(args.case, {})
     output = Path(args.output_dir).expanduser().resolve()
@@ -55,35 +104,56 @@ def main():
     fields = [field for field in contract_fields(case.get("output_contract", {})) if field]
     missing_fields = [field for field in fields if field not in result]
     add("OUTPUT_CONTRACT_FIELDS", not missing_fields, f"missing={missing_fields}")
+
+    deck_path = discover(output, result, ".pptx", args.deck, {"editable_presentation", "presentation", "deck", "pptx"})
+    render = load(output / "render_report.json", {})
+    pdf_hint = args.pdf or render.get("pdf", {}).get("path")
+    pdf_path = discover(output, result, ".pdf", pdf_hint, {"exported_pdf", "pdf", "export"})
     required = [
-        "presentation.pptx", "presentation.pdf", "slide_plan.json", "evidence_map.json",
-        "evidence_audit.json", "deck_audit.json", "render_report.json", "visual_qa.json",
-        "change_log.json", "input_manifest.json", "run_log.md",
+        "slide_plan.json", "evidence_map.json", "evidence_audit.json", "deck_audit.json",
+        "render_report.json", "visual_qa.json", "change_log.json", "input_manifest.json", "run_log.md",
     ]
     missing_files = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
+    if deck_path is None:
+        missing_files.append("actual .pptx deck")
+    if pdf_path is None or pdf_path.stat().st_size == 0:
+        missing_files.append("actual .pdf export")
     add("REQUIRED_ARTIFACTS", not missing_files, f"missing_or_empty={missing_files}")
-    deck_path = output / "presentation.pptx"
+
     deck_count = None
-    if deck_path.is_file():
+    if deck_path:
         try:
             deck_count = len(Presentation(str(deck_path)).slides)
-            add("PPTX_OPENABLE", True, f"slides={deck_count}")
+            add("PPTX_OPENABLE", True, f"path={deck_path.name}, slides={deck_count}")
         except Exception as exc:
             add("PPTX_OPENABLE", False, str(exc))
-    previews = sorted((output / "slides").glob("slide-*.png"))
+    plan = load(output / "slide_plan.json", {})
+    planned_count = len(plan.get("slides", [])) if isinstance(plan, dict) else 0
+    if deck_count is not None and planned_count:
+        add("PLAN_DECK_SLIDE_COUNT", deck_count == planned_count, f"plan={planned_count}, deck={deck_count}")
+
+    preview_paths = []
+    for item in render.get("previews", []):
+        found = resolve(item.get("path"), output) if isinstance(item, dict) else None
+        if found:
+            preview_paths.append(found)
+    if not preview_paths:
+        preview_paths = sorted(output.rglob("slide-*.png"))
     invalid = []
-    for preview in previews:
+    for preview in preview_paths:
         try:
             with Image.open(preview) as image:
                 image.verify()
         except Exception as exc:
             invalid.append({"file": preview.name, "error": str(exc)})
-    add("PNG_PREVIEWS", bool(previews) and not invalid, f"count={len(previews)}, invalid={invalid}")
+    add("PNG_PREVIEWS", bool(preview_paths) and not invalid, f"count={len(preview_paths)}, invalid={invalid}")
     if deck_count is not None:
-        add("PREVIEW_COUNT_MATCHES_DECK", len(previews) == deck_count, f"pptx={deck_count}, png={len(previews)}")
-    render = load(output / "render_report.json", {})
+        add("PREVIEW_COUNT_MATCHES_DECK", len(preview_paths) == deck_count, f"pptx={deck_count}, png={len(preview_paths)}")
     add("RENDER_STATUS", render.get("status") == "rendered_requires_visual_inspection", str(render.get("status", "missing")))
     add("RENDER_PAGE_COUNT", deck_count is None or render.get("page_count") == deck_count, f"render={render.get('page_count')}, deck={deck_count}")
+    if pdf_path:
+        add("PDF_RENDER_AGREEMENT", not render.get("pdf") or resolve(render["pdf"].get("path"), output) == pdf_path, str(pdf_path))
+
     evidence = load(output / "evidence_audit.json", {})
     add("EVIDENCE_AUDIT", evidence.get("status") == "passed", str(evidence.get("status", "missing")))
     deck_audit = load(output / "deck_audit.json", {})
@@ -100,6 +170,9 @@ def main():
     report = {
         "status": "passed" if all(item["status"] == "passed" for item in checks) else "failed",
         "output_dir": str(output),
+        "deck": str(deck_path) if deck_path else None,
+        "pdf": str(pdf_path) if pdf_path else None,
+        "preview_count": len(preview_paths),
         "output_contract_fields": fields,
         "checks": checks,
         "scope": "Artifact and contract checks only; no score or scientific-quality certification.",

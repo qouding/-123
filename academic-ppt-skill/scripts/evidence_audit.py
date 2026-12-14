@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--index", action="append", required=True)
     parser.add_argument("--plan")
     parser.add_argument("--deck", help="Optional PPTX; audit visible numeric tokens against each slide's evidence pages")
+    parser.add_argument("--review", help="Optional JSON dispositions for false-positive structural numbers; unsupported science still fails")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     if args.deck and not args.plan:
@@ -146,6 +147,11 @@ def main():
         from pptx.enum.shapes import PP_PLACEHOLDER
 
         prs = Presentation(str(Path(args.deck).expanduser().resolve()))
+        review_spec = load(args.review) if args.review else {}
+        review_map = {}
+        for review in review_spec.get("reviews", []):
+            if review.get("classification") == "non_scientific" and normalized(review.get("reason")):
+                review_map[(review.get("slide"), str(review.get("number")))] = review["reason"]
         coverage_by_slide = {item["slide"]: item for item in report["slide_coverage"]}
         excluded_types = {PP_PLACEHOLDER.FOOTER, PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE}
         for position, slide_spec in enumerate(plan.get("slides", []), 1):
@@ -172,15 +178,22 @@ def main():
                     text = "\n".join(cell.text for row in shape.table.rows for cell in row.cells)
                 visible_numbers.update(numbers(text))
             unsupported = sorted(visible_numbers - allowed)
+            reviewed = [
+                {"number": token, "classification": "non_scientific", "reason": review_map[(number, token)]}
+                for token in unsupported if (number, token) in review_map
+            ]
+            unresolved = [token for token in unsupported if (number, token) not in review_map]
             coverage["visible_numbers_checked"] = sorted(visible_numbers)
-            coverage["unsupported_visible_numbers"] = unsupported
-            if unsupported:
+            coverage["unsupported_visible_numbers"] = unresolved
+            coverage["reviewed_structural_numbers"] = reviewed
+            if unresolved:
                 coverage["status"] = "untraceable_visible_numbers"
 
     failed_claims = sum(c["status"] != "traceable" for c in report["claims"])
     failed_slides = sum(c["status"] != "passed" for c in report["slide_coverage"])
     report["failed_claims"] = failed_claims
     report["failed_slide_links"] = failed_slides
+    report["reviewed_structural_numbers"] = sum(len(c.get("reviewed_structural_numbers", [])) for c in report["slide_coverage"])
     report["status"] = "passed" if claims and not failed_claims and not failed_slides else "failed"
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

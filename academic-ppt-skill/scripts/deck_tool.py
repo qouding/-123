@@ -362,16 +362,51 @@ def edit_deck(input_path, operations_path, output):
     for index, operation in enumerate(operations, 1):
         op = operation["op"]
         record = {"operation_index": index, "op": op, "reason": operation.get("reason", "")}
-        if op in {"replace_text", "set_text", "set_alt_text"}:
+        if op in {"replace_text", "set_text", "set_alt_text", "set_geometry", "replace_picture", "delete_shape"}:
             slide = find_slide(prs, operation["slide"])
             shape = find_shape(slide, operation["shape_id"])
             record.update({"slide": operation["slide"], "shape_id": operation["shape_id"]})
             if op == "set_alt_text":
-                before = shape._element.nvPicPr.cNvPr.get("descr", "") if shape.shape_type == MSO_SHAPE_TYPE.PICTURE else ""
                 if shape.shape_type != MSO_SHAPE_TYPE.PICTURE:
                     raise ValueError("set_alt_text currently supports pictures only")
+                record["before"] = shape._element.nvPicPr.cNvPr.get("descr", "")
                 shape._element.nvPicPr.cNvPr.set("descr", str(operation["text"]))
                 record["after"] = operation["text"]
+            elif op == "set_geometry":
+                box = [float(value) for value in operation["box_inches"]]
+                if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
+                    raise ValueError("box_inches must be x,y,width,height with positive size")
+                record["before"] = geometry(shape)
+                shape.left, shape.top, shape.width, shape.height = (Inches(value) for value in box)
+                record["after"] = geometry(shape)
+            elif op == "replace_picture":
+                if shape.shape_type != MSO_SHAPE_TYPE.PICTURE:
+                    raise ValueError("replace_picture requires an existing picture shape")
+                path = Path(operation["path"]).expanduser().resolve()
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+                record["before"] = {"image_sha1": shape.image.sha1, "geometry_inches": geometry(shape)}
+                image_part, relationship_id = slide.part.get_or_add_image_part(str(path))
+                shape._element.blipFill.blip.rEmbed = relationship_id
+                shape.crop_left = shape.crop_right = shape.crop_top = shape.crop_bottom = 0
+                box = geometry(shape)
+                with Image.open(path) as image:
+                    pixel_w, pixel_h = image.size
+                scale = min(box["w"] / pixel_w, box["h"] / pixel_h)
+                draw_w, draw_h = pixel_w * scale, pixel_h * scale
+                shape.left = Inches(box["x"] + (box["w"] - draw_w) / 2)
+                shape.top = Inches(box["y"] + (box["h"] - draw_h) / 2)
+                shape.width, shape.height = Inches(draw_w), Inches(draw_h)
+                if operation.get("alt_text"):
+                    shape._element.nvPicPr.cNvPr.set("descr", str(operation["alt_text"]))
+                actual_sha1 = shape.image.sha1
+                if actual_sha1 != image_part.sha1:
+                    raise RuntimeError("Picture relationship did not bind to the requested image")
+                record["after"] = {"image_sha1": actual_sha1, "geometry_inches": geometry(shape), "source_path": str(path)}
+            elif op == "delete_shape":
+                record["before"] = shape_snapshot(shape)
+                shape._element.getparent().remove(shape._element)
+                record["after"] = None
             else:
                 before = shape_text(shape)
                 if not getattr(shape, "has_text_frame", False):
@@ -389,6 +424,10 @@ def edit_deck(input_path, operations_path, output):
                     if count == 0:
                         raise ValueError(f"Text {old!r} not found within an individual run; use set_text with a style check")
                 record.update({"before": before, "after": shape_text(shape)})
+        elif op == "add_picture":
+            slide = find_slide(prs, operation["slide"])
+            picture = add_picture_contain(slide, operation, operation["box_inches"], operation.get("style", {}))
+            record.update({"slide": operation["slide"], "shape_id": picture.shape_id, "after": shape_snapshot(picture)})
         elif op == "set_notes":
             slide = find_slide(prs, operation["slide"])
             before = slide_notes(slide)

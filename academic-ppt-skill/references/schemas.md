@@ -64,7 +64,13 @@ All paths below are runtime paths, not Skill-submission files. Keep the original
 
 Optional bullet objects have `text` and `level`. Visual `box_inches` is `[x, y, width, height]`; the builder contains the image within that box without cropping. Omit explicit font/color values when the template should inherit them. For an existing deck, do not use `build`; use local edit operations.
 
-When `--deck` is used, the evidence audit also checks numeric tokens in actual visible slide text. Footer/date/slide-number placeholders are excluded automatically. Use a slide-level `numeric_exclusions` array only for a documented structural number that is not a scientific claim; derived values are allowed only through their linked `derived` evidence record.
+When `--deck` is used, the evidence audit also checks numeric tokens in actual visible slide text. Footer/date/slide-number placeholders are excluded automatically. Use a slide-level `numeric_exclusions` array only for a documented structural number that is not a scientific claim; derived values are allowed only through their linked `derived` evidence record. For other verified false positives, pass `--review numeric_review.json` with explicit dispositions:
+
+```json
+{"reviews": [{"slide": 2, "number": "2026", "classification": "non_scientific", "reason": "Conference year inherited from the supplied template; not a study result."}]}
+```
+
+Every unmatched scientific number remains an error. Do not use a review disposition to excuse an unsupported result; add its real evidence or correct the slide.
 
 ## `evidence_map.json`
 
@@ -117,12 +123,16 @@ Operations run in order and slide numbers refer to the deck state at that step. 
       "reason": "Keep notes synchronized with visible content"
     },
     {"op": "move_slide", "from": 4, "to": 3, "reason": "Present the baseline before the comparison"},
+    {"op": "replace_picture", "slide": 3, "shape_id": 7, "path": "/app/work/reviewed-figure.png", "alt_text": "Source-faithful figure description", "reason": "Replace only the requested figure; contain it within the old frame without cropping"},
+    {"op": "set_geometry", "slide": 3, "shape_id": 7, "box_inches": [5.8, 1.4, 6.4, 4.5], "reason": "Align the replacement to the existing content grid"},
+    {"op": "add_picture", "slide": 3, "path": "/app/work/additional-source-figure.png", "box_inches": [6.0, 1.4, 5.8, 3.8], "caption": "Original figure number and caption", "source": "paper.pdf, PDF p. 4", "reason": "Add required source evidence as a movable object"},
+    {"op": "delete_shape", "slide": 3, "shape_id": 9, "reason": "Remove only the obsolete caption after its replacement is verified"},
     {"op": "set_alt_text", "slide": 3, "shape_id": 7, "text": "Figure description", "reason": "Accessible visual description"}
   ]
 }
 ```
 
-`set_text` replaces an entire shape's text and requires a formatting review. `delete_slide` requires `slide` and should record the reason. The tool refuses in-place input overwrite. For inserting native charts/tables or complex layout changes, use a scoped `python-pptx` script and record equivalent before/after information.
+`set_text` replaces an entire shape's text and requires a formatting review. `delete_slide` requires `slide`; `delete_shape` requires `slide` and `shape_id`. `set_geometry` takes `[x,y,width,height]` in inches. `replace_picture` retains the picture shape ID, resets old cropping, and contains the new image within the previous frame; inspect the rendered aspect ratio and caption. `add_picture` creates a separate editable picture and optional caption/source. The tool refuses in-place input overwrite. For native charts/tables or complex grouped-object changes, use a scoped `python-pptx` script and record equivalent before/after information.
 
 ## `change_log.json`
 

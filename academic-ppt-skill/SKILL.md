@@ -5,30 +5,37 @@ description: Generate or edit scientific presentations from actual papers, data,
 
 # Evidence-first academic slides
 
-## Goal and boundary
+Deliver an editable, source-faithful scientific presentation under the actual case constraints. For edit/adapt tasks, change only the requested scope. Do not invent research, digitize unavailable curves by guessing, perform an unrequested literature review, or replace the supplied template with a generic design.
 
-Turn the **actual supplied research material** into a fixed-audience, fixed-time, fixed-length presentation whose slide claims can be traced to source evidence and whose rendered output has been inspected. Also support local edits without damaging unrelated slides, layouts, or masters.
+## Mandatory priorities
 
-This Skill handles presentation selection, ordering, evidence binding, template-safe editing, and delivery QA. It does not invent research, improve the underlying study, perform a literature review, or redraw data that were not supplied. When the case names one narrower operation, perform that operation rather than expanding scope.
+1. Read `/input/case.json`, `/input/task.md`, and actual inputs. Never infer source content from labels or filenames.
+2. Preserve `case_id`, every original `output_contract` field, required filenames, operation type, audience, language, duration, and exact slide count.
+3. Work in `/app/work`; deliver in `/app/output`; never modify inputs.
+4. Put complete speaker notes in the PPTX. Bind every scientific claim, number, equation, comparison, and figure to a source file and PDF page/section/figure/table. Derived values need inputs, formula, units, and rounding.
+5. Reuse actual masters/layouts/theme/footer and the starting deck. Use original figures unless supplied data supports a redraw.
+6. Produce real PDF/PNG previews and inspect every rendered slide. Never claim unexecuted OCR, rendering, checks, or improvements.
+7. Save an honest partial result early. Core scientific artifacts take precedence over auxiliary reports and decoration.
 
-## Non-negotiable rules
+## Budgeted execution
 
-1. Read `/input/case.json`, `/input/task.md`, and the actual files before drafting. Never infer paper content from a title, filename, domain label, or these instructions.
-2. The supplied paper, data tables, template, and starting deck are the facts and design authority. Preserve the original output contract and `case_id` exactly.
-3. Work only under `/app/work`; deliver actual results under `/app/output`. Never modify inputs. Save a partial but honest deliverable early, then improve it.
-4. Every scientific sentence, number, equation, comparison, and figure must have a source locator. Do not round, extrapolate, or silently correct source values. Derived values require explicit inputs, formula, units, and rounding.
-5. Use an original figure when data or permission to redraw is absent. Never substitute a decorative image, synthetic curve, guessed graphical abstract, or unlabeled placeholder for evidence.
-6. Reuse the supplied master, layouts, theme, footer, and starting deck. Do not rebuild the template as a generic deck or apply global restyling for a local edit.
-7. A PPTX without speaker notes, evidence map, real export, or inspection is incomplete. A successful file conversion alone is not visual QA.
-8. Never claim that unchecked content, missing software, OCR, or rendering succeeded. Distinguish missing material, unreadable material, unsupported claims, and execution failure.
+Use the 900-second budget in this order:
+
+- **First 15%**: inventory inputs, bind the contract, index sources, inspect template/starting deck, write an initial `result.json` with pending stages.
+- **By 55%**: complete the editable deck with exact slide count, visible content, figures, and notes; save `slide_plan.json`, `evidence_map.json`, and a known-good working version.
+- **By 75%**: export PDF/PNGs, run structural/evidence checks, inspect every page, and fix scientific or clipping errors.
+- **Remaining time**: rerender changed pages, finish version/QA records, validate the actual contract, and stop. Do not start decorative redesign or a second full reconstruction.
+
+If a stage threatens the budget, retain a complete evidence-backed core deck and mark only the unfinished QA stage partial. Do not sacrifice the PDF, notes, or final result JSON to produce extra analytics.
 
 ## Tools
 
-Resolve `SKILL_DIR` to the installed Skill directory (normally `/skills/weekly-skill`). Scripts require Python 3; `deck_tool.py` also requires `python-pptx` and Pillow. PDF indexing requires `pdftotext`; rendering requires LibreOffice and `pdftoppm`. Check availability rather than assuming it. If a dependency is unavailable, use an available equivalent or return a partial result with the failed stage and retain earlier artifacts.
+Set `SKILL_DIR` to the installed directory (normally `/skills/weekly-skill`). Python tools use `python-pptx` and Pillow; PDF tools use `pdftotext`/`pdftoppm`; rendering uses LibreOffice. Check availability and record missing tools honestly.
 
 ```bash
 python "$SKILL_DIR/scripts/pdf_index.py" --pdf SOURCE.pdf --out /app/work/source.index.json
-python "$SKILL_DIR/scripts/deck_tool.py" inspect --deck TEMPLATE.pptx --out /app/work/template.inspect.json
+python "$SKILL_DIR/scripts/pdf_visual.py" --pdf SOURCE.pdf --page 3 --out /app/work/page-003.png
+python "$SKILL_DIR/scripts/deck_tool.py" inspect --deck TEMPLATE_OR_START.pptx --out /app/work/deck.inspect.json
 python "$SKILL_DIR/scripts/deck_tool.py" build --plan /app/work/storyboard.json --out /app/output/presentation.pptx --report /app/work/build_report.json
 python "$SKILL_DIR/scripts/deck_tool.py" edit --input START.pptx --operations /app/work/edits.json --out /app/output/presentation.pptx --report /app/output/edit_operations.json
 python "$SKILL_DIR/scripts/evidence_audit.py" --evidence /app/output/evidence_map.json --index /app/work/source.index.json --plan /app/output/slide_plan.json --deck /app/output/presentation.pptx --out /app/output/evidence_audit.json
@@ -38,129 +45,68 @@ python "$SKILL_DIR/scripts/deck_tool.py" diff --old PREVIOUS.pptx --new /app/out
 python "$SKILL_DIR/scripts/package_audit.py" --case /input/case.json --output-dir /app/output --out /app/output/package_audit.json
 ```
 
-See `references/schemas.md` for machine-readable plans and records, and `references/quality_gates.md` for acceptance and failure handling. The scripts assist mechanical work; they do not replace reading, slide-level scientific judgment, or looking at rendered slides.
+Use task-specified deck/PDF names in these commands. `render_deck.py --pdf-name NAME.pdf` changes the exported PDF name. Schemas and operation examples are in `references/schemas.md`; acceptance/failure rules are in `references/quality_gates.md`. Helpers do not replace scientific reading or visual inspection.
 
-## Procedure
+## 1. Bind the actual case
 
-### 1. Bind the contract and inventory inputs
+List input files and record path, role, size, and SHA-256 in `input_manifest.json`. Determine create/edit/adapt, source PDFs/data, template/start deck, required output names, fixed constraints, and requested edit scope. Resolve conflicts in `run_log.md`; never silently relax a task constraint.
 
-Read all input files and record their paths, sizes, SHA-256 hashes, and roles in `/app/output/input_manifest.json`. Identify:
+Create `result.json` immediately with real `case_id`, all known original contract fields, honest status, artifact paths when available, uncertainties, and pending errors. Update it after each major stage.
 
-- operation: create, edit, or adapt;
-- source documents and usable data tables;
-- required template and/or starting deck;
-- audience, language, duration, exact slide count, and aspect ratio;
-- required filenames and every field in the original `output_contract`;
-- requested edit scope and any elements that must remain unchanged.
+## 2. Read sources and establish evidence
 
-Resolve contradictions explicitly in the run log. Exact user/task constraints take precedence over aesthetic preferences. Do not silently change page count, language, or template. Create `/app/output/result.json` immediately with the real `case_id`, `status: "in_progress"`, known paths, and pending stages; update it as artifacts become real.
+Index each PDF and read the actual relevant pages. Distinguish PDF page index from printed page number. Use `pdf_visual.py` for figure/table/equation pages; crop only after seeing the full page. Use the supplied OCR for scanned pages and mark OCR uncertainty until checked against the image.
 
-### 2. Index sources before writing slide prose
+Extract the research question, approach/argument, principal evidence, and limitations. Experimental claims need controls, metrics, sample sizes, uncertainty, and comparison direction. Theory claims need assumptions and validity conditions. Review claims must distinguish source evidence from authors' synthesis.
 
-Run `pdf_index.py` for each PDF. Inspect extracted text page by page and render relevant pages when figure labels, equations, tables, or scanned text need visual reading. Maintain the distinction between PDF page index and printed page number.
+Write stable evidence IDs with a contiguous source quote, source file, PDF page, locator, supported claim, transformation, and caveat. A figure needs its original identifier/caption/page even when inserted as an image.
 
-Read enough of the actual paper to establish the research question, study design or argument, methods, principal results, and limitations. For experimental work, verify sample sizes, controls, metrics, uncertainty, and comparison baselines. For theory, preserve assumptions, definitions, derivation conditions, and validity domain. For reviews, distinguish the reviewed evidence from the authors' synthesis.
+## 3. Plan only the required narrative
 
-Create the evidence ledger before the storyboard. Each ledger item contains a short quote or table/caption locator, source file, PDF page, section/figure/table identifier, supported claim, and any transformation. A figure extracted from a PDF still needs its original figure number, caption, and page. OCR-derived labels or numbers remain uncertain until checked against the image.
+For create tasks, write the page plan before building. A typical sequence is question/gap → approach → essential methods → question-ordered results → limitations → supported conclusion, adapted to paper type and specified slide count. Each slide needs one claim/role, allotted time, visual/source IDs, concise visible content, and notes that explain evidence, caveats, and transition.
 
-### 3. Design the narrative and page-level contract
+For edit/adapt tasks, inspect and map existing slides first. Preserve correct content and make the smallest justified local changes; do not rebuild the whole deck merely to satisfy this Skill's preferred narrative. Keep a before/after reason for every changed object or slide.
 
-Write `/app/output/slide_plan.json` before building. Unless the task specifies another structure, use this narrative logic and adapt it to the paper type:
+## 4. Preserve the design system
 
-1. title and precise talk context;
-2. problem, gap, and why it matters to the stated audience;
-3. question/hypothesis and approach overview;
-4. only the methods needed to interpret the results;
-5. results ordered by the research question, not mechanically by figure number;
-6. limitations and validity conditions;
-7. conclusion and supported implications.
+Inspect slide size, real layouts, placeholder indices/types, fonts, colors, footer, and page numbers. Do not assume layout 6 is blank. New slides use real template layouts; build removes only template sample slides while retaining masters/layouts.
 
-Allocate the exact required slide count, including title and closing slides. Give every slide one declarative, evidence-bounded title or claim, a narrative role, allotted time, source IDs, planned visual, and speaker-note intent. Prefer a result figure with a specific takeaway over a list of paragraphs. Use section dividers only when the allotted length justifies them.
+Edit a copy of the starting deck. Prefer run/shape-level operations. `deck_tool.py edit` supports text, notes, slide reorder/delete, picture replacement/addition, geometry changes, alt text, and shape deletion. Keep unrelated slides and masters untouched. Do not globally restyle for a local instruction.
 
-Keep visible text concise: normally at most four short bullets or one compact evidence-led statement plus a figure. Do not force a methods slide when the audience needs only a schematic, and do not omit limitations merely to save a result slide. Notes should explain the slide, qualify causal language, give transitions, and fit the allotted time rather than repeat visible bullets.
+Use native editable objects. Keep figures movable, with original captions/source lines and useful alt text. Preserve aspect ratio and all axes, labels, panels, uncertainty marks, and legends. Never cover the footer.
 
-For an edit/adapt task, first map existing slides to this plan. Preserve correct slides and make the smallest justified additions, deletions, reordering, or text changes. Record why each changed slide is necessary.
+## 5. Build the core package early
 
-### 4. Inspect and preserve the design system
-
-Inspect the template and starting deck before editing. Record slide dimensions, layouts and placeholder indices, theme/explicit fonts, font sizes, colors, footers, page numbers, and recurring visual elements. Choose a real layout for each new slide; do not assume that layout 6 is blank or that placeholder index 0 is the body.
-
-For a new deck from a template, `deck_tool.py build` removes only sample slides while retaining masters and layouts. For an edit task, copy the starting deck to a versioned working file and use `edit` or equivalent local operations. Do not clear all slides. Replace text at run/shape level where possible, preserve shape IDs and formatting, and leave unrelated slides untouched.
-
-Use the template's typography and colors. If adding an unplaced object is unavoidable, align it to the existing content grid and inherit nearby styles. Never cover a footer or page number. Keep original aspect ratios; crop only external whitespace, never axes, uncertainty bars, labels, or caption evidence.
-
-### 5. Build editable slides and bind evidence
-
-Use native PowerPoint text, shapes, tables, and pictures. Do not flatten a whole slide into an image. Keep figures as separate movable objects with captions and source lines. Provide alt text for inserted visuals when practical. Put complete speaker notes in the actual PPTX notes field, not only in a separate document.
-
-Extract real figure regions from supplied PDFs at sufficient resolution. Check the full figure, panel labels, axes, units, legends, and captions after cropping. Redraw only from supplied numerical data or an explicitly digitized table; save the data and plotting script, label the transformation, and retain a reference to the original. Otherwise insert the original visual.
-
-Create `/app/output/evidence_map.json` with stable IDs and link each content slide to its claim and visual evidence. Title-only slides may set `evidence_required: false`; all other slides require evidence unless the task explicitly asks for a presenter-specific transition with no scientific content. Run `evidence_audit.py` and resolve quote mismatches, missing locators, and unsupported numbers. An automated quote match establishes traceability, not scientific completeness; reread claims for scope and causality.
-
-### 6. Save versions and make revision reversible
-
-Keep at least:
-
-- `v00_input`: hash/reference to the untouched starting deck, if any;
-- `v01_storyboard`: approved plan and evidence ledger;
-- `v02_editable`: first complete editable deck;
-- `v03_rendered`: deck after render/visual fixes;
-- final delivery.
-
-Avoid copying bulky binaries unnecessarily; hashes plus versioned working copies are sufficient when the run log gives exact paths. For every revision, record slide, operation, before/after text or geometry, reason, evidence IDs, and timestamp in `change_log.json`. Use `deck_tool.py diff` to generate a machine-readable per-slide diff. Do not overwrite the only known-good version.
-
-### 7. Render and inspect every slide
-
-Run `render_deck.py` to produce `/app/output/presentation.pdf`, `/app/output/slides/slide-001.png` (and subsequent pages), `contact_sheet.png`, and `render_report.json`. If LibreOffice fails, retry only with a diagnosed configuration fix; retain the PPTX and mark rendering incomplete if it still fails.
-
-Run `deck_tool.py audit`, then visually inspect the contact sheet and **every full-size slide**. Check:
-
-- exact slide count and intended order;
-- text overflow, clipping, overlap, tiny type, orphaned lines, and empty placeholders;
-- font substitution, garbled symbols, equations, subscripts, and non-Latin text;
-- figure cropping, panel labels, legends, resolution, aspect ratio, and caption agreement;
-- template margins, footers, page numbers, and color contrast;
-- correspondence between visible claims, notes, evidence map, and source.
-
-Do not mark a warning resolved without rerendering or inspecting the affected slide. Make local fixes, save a new version, rerender, and diff against the known-good version. Prioritize scientific and clipping errors over decorative changes; stay within the runtime budget.
-
-### 8. Deliver a self-describing result
-
-A complete run normally contains:
+Unless the case specifies other names, save:
 
 ```text
-/app/output/
-  result.json
-  presentation.pptx
-  presentation.pdf
-  slides/slide-001.png ...
-  contact_sheet.png
-  slide_plan.json
-  evidence_map.json
-  evidence_audit.json
-  deck_audit.json
-  render_report.json
-  visual_qa.json
-  package_audit.json
-  change_log.json
-  version_diff.json
-  input_manifest.json
-  run_log.md
+result.json                 presentation.pptx
+slide_plan.json             evidence_map.json
+change_log.json             input_manifest.json
+run_log.md
 ```
 
-Use task-specified filenames when different. `result.json` must include all original `output_contract` fields and real `case_id`, plus honest status, artifact paths, sources, uncertainties, changes, and QA outcomes. Reference existing files only. Status is `success` only when required editable output, evidence, notes, export, and visual inspection are complete; use `partial` with stage-specific errors otherwise. Run `package_audit.py` last and repair actionable contract errors without changing scientific facts.
+Save the first complete deck under `/app/output` and keep its known-good working copy in `/app/work`. Then export; do not wait for every auxiliary report before creating the deck.
 
-## Edit-operation requirements
+Run the evidence audit. Fix incorrect claims and unsupported scientific numbers. Footer/date/slide-number placeholders are excluded automatically. Use `numeric_exclusions` only for documented non-scientific structural numbers; other verified false positives require `--review numeric_review.json` with a per-number reason. Never exclude or review-away a wrong scientific value to make the audit pass. Quote matching proves traceability, not interpretation or causality.
 
-For compression, expansion, audience/language changes, or figure replacement:
+## 6. Render, inspect, and repair locally
 
-- identify target slides from actual content, not only slide position;
-- preserve terminology, symbols, source numbers, and narrative order unless explicitly changed;
-- maintain an explicit before/after record and evidence link for every altered claim;
-- do not alter masters or unrelated slides;
-- rerender changed slides and check following slides after insertion, deletion, or reordering;
-- when an instruction conflicts with source facts, retain the facts and report the conflict instead of complying silently.
+Export PDF and one PNG per slide. Inspect the contact sheet and every full-size page for exact count/order, overflow, overlap, tiny text, font/symbol corruption, figure crop/readability, caption agreement, template margins/footer, and claim–notes–evidence consistency.
 
-## Stop conditions
+Record actual inspection in `visual_qa.json`; scripts must not auto-mark slides inspected. Structural checks do not certify text fitting or scientific quality. After a fix, save a new version, rerender affected output, and inspect it. Check neighboring/following slides after insertion, deletion, or reordering.
 
-Stop expanding scope once the contract, evidence, rendering, and version checks pass. If time is short, deliver the complete evidence-backed core narrative with honest partial QA rather than adding decorative slides. Never fill missing content with plausible prose merely to reach `success`.
+## 7. Finalize against the original contract
+
+A normal complete delivery also contains `presentation.pdf`, `slides/slide-001.png ...`, `contact_sheet.png`, `render_report.json`, `evidence_audit.json`, `deck_audit.json`, `visual_qa.json`, and `version_diff.json`. Use the case's names and contract when different; `package_audit.py` discovers actual deck/PDF/preview paths rather than requiring the defaults.
+
+Record versions and per-slide changes with reasons and evidence IDs. `result.json` must reference existing files only and include honest status, sources, uncertainties, errors, changes, and QA. `success` requires the requested editable output, notes, evidence, export, and visual inspection; otherwise use `partial` with stage-specific limits. Run the package audit last, but repair substantive errors rather than weakening checks.
+
+## Stop and failure rules
+
+- Missing material, unreadable material, unsupported evidence, and tool failure are different errors; name the stage.
+- Bitmap/no data: insert the original figure, never fabricate a redraw.
+- Template slots insufficient: use another real layout or an aligned theme-compatible object.
+- Page overflow: reprioritize or move detail to notes, not unreadable font sizes.
+- Export failure: preserve PPTX/evidence and mark partial; do not create fake previews.
+- Once contract, science, notes, render, and visual checks pass, stop.

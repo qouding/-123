@@ -53,8 +53,11 @@ def main():
     parser.add_argument("--deck", required=True)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--pdf-name", default="presentation.pdf", help="Output PDF basename; defaults to presentation.pdf")
     parser.add_argument("--dpi", type=int, default=144)
     args = parser.parse_args()
+    if Path(args.pdf_name).name != args.pdf_name or not args.pdf_name.lower().endswith(".pdf"):
+        parser.error("--pdf-name must be a simple .pdf basename")
     deck = Path(args.deck).expanduser().resolve()
     out_dir = Path(args.out_dir).expanduser().resolve()
     work = Path(args.work_dir).expanduser().resolve()
@@ -89,7 +92,7 @@ def main():
         if conversion["returncode"] != 0 or not converted.is_file():
             report["error"] = "PDF_EXPORT_FAILED"
         else:
-            final_pdf = out_dir / "presentation.pdf"
+            final_pdf = out_dir / args.pdf_name
             shutil.copy2(converted, final_pdf)
             report["pdf"] = {"path": str(final_pdf), "sha256": sha256(final_pdf), "bytes": final_pdf.stat().st_size}
             for stale in slides_dir.glob("slide-*.png"):

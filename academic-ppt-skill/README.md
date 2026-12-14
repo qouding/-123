@@ -10,10 +10,12 @@
 
 - `SKILL.md`：Agent 触发入口和完整运行流程。
 - `scripts/pdf_index.py`：按 PDF 页建立可定位文本索引。
-- `scripts/deck_tool.py`：模板检查、基于模板建稿、局部编辑、结构审计、逐页 diff。
-- `scripts/evidence_audit.py`：原文引句、页码、数值 token 与页级链接检查。
-- `scripts/render_deck.py`：隔离 LibreOffice 用户配置，导出 PDF、逐页 PNG 和联系表。
-- `scripts/package_audit.py`：实际产物、合同字段、页数、预览和 QA 状态检查。
+- `scripts/pdf_visual.py`：渲染实际 PDF 页并按已审查坐标裁剪，保存来源与裁剪记录。
+- `scripts/deck_tool.py`：模板检查、基于模板建稿、文本/备注/图片/几何局部编辑、结构审计、逐页 diff。
+- `scripts/evidence_audit.py`：原文引句、页码、数值 token、PPT 可见数值与页级链接检查。
+- `scripts/render_deck.py`：隔离 LibreOffice 用户配置，按任务文件名导出 PDF、逐页 PNG 和联系表。
+- `scripts/package_audit.py`：从实际结果动态发现 PPTX/PDF/预览，检查合同字段、页数和 QA 状态。
+- `tests/smoke_test.py`：可复跑的合成新建/换图/渲染/负向数值/自定义文件名测试。
 - `references/schemas.md`：规划、证据、编辑、版本、视觉检查和结果 JSON 格式。
 - `references/quality_gates.md`：验收门槛、异常分类和公平对照要求。
 - `examples/minimal_example.md`：明确标注的最小调用示例。
@@ -41,6 +43,17 @@ pdftoppm -v
 ```
 
 具体命令序列和输入输出字段见 `SKILL.md` 与 `references/schemas.md`。不要在输入未齐时沿用示例中的标题、引文或科学 claim。
+
+## 可复跑测试
+
+测试只生成合成软件夹具，需要额外的 Matplotlib，不使用正式案例：
+
+```bash
+python -m pip install matplotlib
+python tests/smoke_test.py --skill-dir .
+```
+
+脚本覆盖 4:3 模板、自定义 PPTX/PDF 文件名、PDF 图区裁剪、保留 shape ID 的换图、几何编辑、真实渲染、结构/证据/diff 审计和错误数值拦截。它刻意让 `visual_qa` 保持待检查；调用者应查看输出中的全尺寸 PNG 后再将视觉状态改为通过。动态合同测试在视觉待检查时只允许 `VISUAL_QA` 一项失败，防止把文件发现或导出错误隐藏为视觉问题。
 
 ## 质量边界
 
