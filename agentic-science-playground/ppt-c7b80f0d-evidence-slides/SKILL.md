@@ -41,7 +41,12 @@ Create output/work directories and run:
 ```bash
 python3 "$SKILL_DIR/scripts/inspect_inputs.py" \
   --input /input --work /app/work --output /app/output
+python3 "$SKILL_DIR/scripts/finalize_result.py" \
+  --case /input/case.json --output-dir /app/output --status partial \
+  --uncertainty "Run initialized; presentation and verification artifacts are still pending."
 ```
+
+The second command is mandatory and should finish within the first 90 seconds. It creates a contract-valid partial `result.json` before paper interpretation. Replace it as real artifacts become available; never wait until the end to create the only structured result.
 
 Read `input_inventory.json`, the case JSON, task text, source PDFs, and template/starting-deck inventory. Resolve contradictions explicitly in `run_record.json`; do not silently choose a convenient constraint. Write a `constraints` object containing audience, duration, maximum/exact slides, language, required sections, template path, starting-deck path, edit mode, and output-contract fields.
 
@@ -53,10 +58,10 @@ For each PDF, run:
 
 ```bash
 python3 "$SKILL_DIR/scripts/extract_pdf.py" \
-  --pdf SOURCE.pdf --out /app/work/sources/SOURCE_ID
+  --pdf SOURCE.pdf --source-id SOURCE_ID --out /app/work/sources/SOURCE_ID --no-render
 ```
 
-Use `pages/page-NNN.txt`, `source_index.json`, and rendered page images to locate the research problem, method, primary results, limitations, figures, tables, and captions. Read surrounding paragraphs for figure/table interpretation; captions alone are insufficient. For scanned or malformed PDFs, use the supplied OCR/render tools and mark OCR-derived text as uncertain.
+Start with text-only extraction. After identifying the relevant evidence pages, render only those pages, for example `--render-pages 3,5,7` without `--no-render` (the same command updates the index and retains all page text). Use `pages/page-NNN.txt`, `source_index.json`, and selected page images to locate the research problem, method, primary results, limitations, figures, tables, and captions. Read surrounding paragraphs for figure/table interpretation; captions alone are insufficient. For scanned or malformed PDFs, use the supplied OCR/render tools and mark OCR-derived text as uncertain.
 
 When a slide needs a source figure/table crop, use `extract_assets.py` with a page number and explicit clip rectangle determined from the rendered page:
 
@@ -74,7 +79,9 @@ Draft a one-sentence throughline: **problem/gap → approach → strongest evide
 
 For each planned slide, write its claim as a complete, defensible sentence, then attach evidence **before** polishing prose. Include counterevidence, negative results, and limitations that materially qualify the claim. Do not add related-work slides or methodological detail that displaces the strongest result under a tight slide limit.
 
-Create `/app/work/deck_spec.json` using `references/deck-spec.md`. Required per-slide fields include `id`, `title`, `claim`, `layout`, `blocks`, `evidence`, `notes`, and `transition`. Evidence locators must identify `source_id`, `kind`, `page`, and a specific figure/table/section/equation or quoted source span. Add visible short source labels on content slides.
+Create `/app/work/deck_spec.json` using `references/deck-spec.md`. Required per-slide fields include `id`, `title`, `claim`, `layout`, `blocks`, `evidence`, `notes`, and `transition`. Add `narrative_role`, `duration_sec`, and a concise `gold_standard` (`must_state`, `must_not_state`, `required_evidence_ids`) so review can distinguish necessary content from optional prose. Evidence locators must identify `source_id`, `kind`, `page`, and a specific figure/table/section/equation or quoted source span. Add visible short source labels on content slides.
+
+For an adapt task, `unchanged_slide_evidence` must cover every retained slide not otherwise targeted. The final evidence audit fails if any final PPTX slide lacks a record; do not silently drop the provenance of unchanged pages.
 
 ### 4. Validate the plan and save a partial deck early
 
@@ -88,6 +95,16 @@ python3 "$SKILL_DIR/scripts/build_deck.py" \
 
 Use `--starting-deck START.pptx --mode adapt` when the task requires editing or extending an existing deck. Use `--template TEMPLATE.pptx --mode new` when a new deck must use a template. If neither is supplied, `--mode new` creates a neutral fallback and records that no template was provided.
 
+For local edits to an existing deck, read `references/edit-operations.md` and prefer `edit_deck.py` before any append/build operation:
+
+```bash
+python3 "$SKILL_DIR/scripts/edit_deck.py" \
+  --input /input/START.pptx --operations /app/work/edits.json \
+  --out /app/work/presentation.edited.pptx --report /app/output/edit_operations.json
+```
+
+It supports run-format-preserving `replace_text`, `set_text`, table `set_cell`, geometry-preserving `replace_image`, `set_notes`, `move_slide`, and task-authorized `delete_slide`. Locate objects by actual text, shape ID/name, or placeholder index; never assume a shape index. It refuses to overwrite the only input and records before/after content, image hashes, reasons, and evidence IDs. Feed the edited deck to `build_deck.py --mode adapt` only for genuinely new/rebuilt slides.
+
 Then build an honest first complete version as soon as the core slides are ready. Save `deck_spec.json`, `evidence_map.json`, and `run_record.json` under `/app/output` as well as the PPTX so a later failure leaves useful artifacts.
 
 ### 5. Generate the editable presentation
@@ -98,9 +115,9 @@ python3 "$SKILL_DIR/scripts/build_deck.py" \
   --template TEMPLATE.pptx --mode new
 ```
 
-The builder uses template layouts and placeholders where possible, preserves source dimensions, creates editable text/tables/shapes, inserts source assets with provenance, adds notes, and writes the evidence map. Do not post-process the PPTX with an undocumented second tool unless necessary; record every manual or scripted modification in `change_records`.
+The builder uses template layouts and placeholders where possible, preserves source dimensions, creates editable text/tables/shapes, inserts source assets with provenance, adds notes, and writes the evidence map. Multi-block automatic layouts use the actual body-placeholder geometry as the safe content region. Do not post-process the PPTX with an undocumented tool; record every manual or scripted modification in `change_records`.
 
-For an adapt task, inspect existing slides first. Keep required slides and objects, change only the targeted content, and place new slides in a coherent order. The builder never deletes existing slides in `adapt` mode.
+For an adapt task, inspect existing slides first. Keep required slides and objects, make the smallest justified local edits with `edit_deck.py`, and place new slides coherently. Deletion/reordering is permitted only when the task requires it and must appear in `edit_operations.json`. Merge the resulting change records into `run_record.json`.
 
 ### 6. Render, inspect, and repair
 
@@ -110,7 +127,7 @@ python3 "$SKILL_DIR/scripts/render_check.py" \
   --out /app/output/rendered --report /app/output/render_report.json
 ```
 
-Open the generated contact sheet and individual PNGs. Inspect **every page** for clipping, overflow, tiny text, overlapping objects, cropped labels, unsupported glyphs, image distortion, wrong template elements, and inconsistent source labels. Check slide count and notes programmatically. Repair the spec or targeted deck objects, rebuild, and rerender. At least one actual render-inspect-repair cycle is expected; do not mark visual checks passed without viewing images.
+Open the generated contact sheet and individual PNGs. Inspect **every page** for clipping, overflow, tiny text, overlapping objects, cropped labels, unsupported glyphs, image distortion, wrong template elements, and inconsistent source labels. Check slide count and notes programmatically. Repair the spec or targeted deck objects and rerender every affected page. Do not manufacture a repair cycle when no issue exists, and do not mark visual checks passed without viewing images. Prioritize scientific errors and clipping; stop optional decoration when the core gates pass.
 
 Run the mechanical traceability audit with one `--index source_id=...` per source:
 

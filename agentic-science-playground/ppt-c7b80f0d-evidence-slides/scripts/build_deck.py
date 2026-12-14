@@ -377,7 +377,11 @@ def main() -> int:
             slide = prs.slides.add_slide(layout)
         set_title(slide, str(slide_spec["title"]), theme, positions_context)
         blocks = slide_spec["blocks"]
-        automatic = auto_positions(blocks, slide_width, slide_height)
+        body_guide = find_body_placeholder(slide)
+        content_bounds = None
+        if body_guide is not None:
+            content_bounds = {"x": body_guide.left / 914400, "y": body_guide.top / 914400, "w": body_guide.width / 914400, "h": body_guide.height / 914400}
+        automatic = auto_positions(blocks, slide_width, slide_height, content_bounds)
         used_placeholder = False
         for block_index, (block, auto) in enumerate(zip(blocks, automatic)):
             box = {key: float(block.get(key, auto[key])) for key in ("x", "y", "w", "h")}
@@ -412,8 +416,25 @@ def main() -> int:
             "evidence": slide_spec["evidence"],
             "transition": slide_spec.get("transition", ""),
             "numeric_exclusions": slide_spec.get("numeric_exclusions", []),
+            "narrative_role": slide_spec.get("narrative_role", ""),
+            "duration_sec": slide_spec.get("duration_sec"),
+            "gold_standard": slide_spec.get("gold_standard", {}),
         })
 
+    for record in spec.get("unchanged_slide_evidence", []) if args.mode == "adapt" else []:
+        evidence_slides.append({
+            "slide_number": int(record["slide_number"]),
+            "slide_id": record.get("slide_id", f"existing-{record['slide_number']}"),
+            "title": record["title"],
+            "claim": record["claim"],
+            "visible_text": record.get("visible_text", ""),
+            "evidence": record["evidence"],
+            "transition": record.get("transition", ""),
+            "numeric_exclusions": record.get("numeric_exclusions", []),
+            "unchanged": True,
+            "gold_standard": record.get("gold_standard", {}),
+        })
+    evidence_slides.sort(key=lambda item: item["slide_number"])
     prs.core_properties.title = str(spec.get("title", "Evidence-grounded academic presentation"))
     prs.core_properties.subject = str(spec.get("throughline", ""))
     prs.core_properties.comments = "Generated from deck_spec.json; scientific verification status is recorded in evidence_map.json and result.json."
@@ -425,7 +446,7 @@ def main() -> int:
         "mode": args.mode,
         "presentation": output.name,
         "slide_count": len(reopened.slides),
-        "mapped_slide_numbers": numbers,
+        "mapped_slide_numbers": [item["slide_number"] for item in evidence_slides],
         "source_documents": spec.get("source_documents", []),
         "slides": evidence_slides,
         "scientific_verification": "Requires the source audit recorded in run_record.json; structural mapping alone does not certify correctness.",

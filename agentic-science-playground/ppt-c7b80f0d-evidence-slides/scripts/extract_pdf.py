@@ -40,7 +40,11 @@ def main() -> int:
     parser.add_argument("--dpi", type=int, default=120)
     parser.add_argument("--max-pages", type=int, default=0, help="0 processes all pages")
     parser.add_argument("--no-render", action="store_true")
+    parser.add_argument("--render-pages", help="Comma-separated 1-based pages to render; other pages still receive text extraction")
     args = parser.parse_args()
+    if args.no_render and args.render_pages:
+        raise RuntimeError("--no-render and --render-pages are mutually exclusive")
+    selected_renders = {int(value.strip()) for value in args.render_pages.split(",")} if args.render_pages else set()
     pdf = Path(args.pdf).resolve()
     out = Path(args.out).resolve()
     pages_dir = out / "pages"
@@ -65,7 +69,7 @@ def main() -> int:
             text = page.get_text("text", sort=True)
             (pages_dir / f"page-{index + 1:03d}.txt").write_text(text, encoding="utf-8")
             image_path = None
-            if not args.no_render:
+            if not args.no_render and (not selected_renders or index + 1 in selected_renders):
                 image_path = images_dir / f"page-{index + 1:03d}.png"
                 page.get_pixmap(dpi=args.dpi, alpha=False).save(image_path)
             lines = [line.strip() for line in text.splitlines() if CANDIDATE_RE.search(line)]
@@ -98,6 +102,7 @@ def main() -> int:
         "source_sha256": sha256_file(pdf),
         "page_count": page_count,
         "processed_pages": total,
+        "rendered_pages": sorted(selected_renders) if selected_renders else [] if args.no_render else list(range(1, total + 1)),
         "metadata": metadata,
         "table_of_contents": toc,
         "pages": records,

@@ -33,6 +33,18 @@ def compact(value: Any) -> str:
     return re.sub(r"\s+", "", normalized(value))
 
 
+def normalized_quote(value: Any) -> str:
+    text = unicodedata.normalize("NFKC", str(value or "")).replace("\u00ad", "")
+    text = re.sub(r"(?<=\w)[-‐‑]\s*\n\s*(?=\w)", "", text)
+    text = text.replace("−", "-").replace("–", "-").replace("—", "-").replace("‐", "-").replace("‑", "-")
+    text = re.sub(r"\s+[·•]\s+", " - ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def compact_quote(value: Any) -> str:
+    return re.sub(r"\s+", "", normalized_quote(value))
+
+
 def numeric_tokens(value: Any) -> list[str]:
     tokens = []
     for match in NUMBER_RE.finditer(normalized(value)):
@@ -180,7 +192,7 @@ def main() -> int:
             entry["page_numeric_token_count"] = len(page_numbers)
             quote = item.get("quote")
             if quote:
-                found = normalized(quote) in normalized(text) or compact(quote) in compact(text)
+                found = normalized_quote(quote) in normalized_quote(text) or compact_quote(quote) in compact_quote(text)
                 entry["quote_found_on_cited_page"] = found
                 if not found:
                     entry["problems"].append("Quote not found on cited page; check page, extraction, or quotation fidelity")
@@ -237,8 +249,16 @@ def main() -> int:
         if unsupported_units:
             report["errors"].append(f"Slide {number}: number/unit combinations requiring correction or explicit derivation: {unsupported_units}")
         report["slides"].append(slide_result)
-    if not evidence.get("slides"):
+    mapped_numbers = [int(item["slide_number"]) for item in evidence.get("slides", [])]
+    if not mapped_numbers:
         report["errors"].append("Evidence map contains no slides")
+    missing = sorted(set(range(1, len(prs.slides) + 1)) - set(mapped_numbers))
+    duplicates = sorted({number for number in mapped_numbers if mapped_numbers.count(number) > 1})
+    if missing:
+        report["errors"].append(f"Final PPTX slides missing evidence records: {missing}")
+    if duplicates:
+        report["errors"].append(f"Duplicate slide evidence records: {duplicates}")
+    report["summary"] = {"mapped_slides": len(report["slides"]), "errors": len(report["errors"]), "warnings": len(report["warnings"])}
     report["status"] = "failed" if report["errors"] else "passed"
     report["summary"] = {"mapped_slides": len(report["slides"]), "errors": len(report["errors"]), "warnings": len(report["warnings"])}
     dump_json(args.out, report)

@@ -35,20 +35,22 @@ Use `/app/work` for extraction and drafts. Use `/app/output` for retained delive
 | `asset_provenance.json` | Source PDF/page/clip provenance for reused assets |
 | `render_report.json` | Technical checks plus separately recorded human/agent visual inspection |
 | `run_record.json` | Input identifiers, constraints, tool versions, uncertainties, and chronological changes |
-| `result.json` | All original output-contract fields, `case_id`, status, artifacts, sources, uncertainty, and changes |
+| `edit_operations.json` | Before/after records for local starting-deck edits, when applicable |
+| `result.json` | Created in the first 90 s as partial; updated with all original output-contract fields, `case_id`, status, artifacts, sources, uncertainty, and changes |
 
 Use the case's exact output field names in `result.json`; the table does not authorize deleting or renaming contract fields. Relative artifact paths are relative to `/app/output`.
 
 ## Suggested 900-second budget
 
-- 0–90 s: inventory inputs, read task/constraints, inspect template and tools.
-- 90–240 s: extract/read source and establish the evidence ledger.
-- 240–390 s: draft the full spec and save a first valid deck plus mapping.
-- 390–600 s: improve scientific narrative, source assets, and template fit.
-- 600–780 s: render, inspect all slides, repair, and rerender.
-- 780–900 s: final audit and structured result.
+- 0–90 s: inventory inputs, inspect template/tools, and write the first contract-valid partial `result.json`.
+- 90–210 s: text-index all sources, read the contribution/evidence/limitations, and render only relevant pages.
+- 210–360 s: draft the spec, apply required local edits, and save a first complete editable deck plus mapping.
+- 360–510 s: improve the strongest evidence slides and source assets; freeze optional decoration.
+- 510–720 s: export, inspect all slides, perform targeted repairs, and rerender affected pages.
+- 720–870 s: evidence/scientific audits and final structured result.
+- 870–900 s: reserve for artifact existence and status verification.
 
-Save a partial but honest deck and result before optional refinements. Do not spend the remaining budget on decorative styling while evidence, required slides, or renders are missing.
+Save a partial but honest deck and result before optional refinements. If the first complete deck is not present by 360 s, reduce secondary content rather than delaying the deck and result further. Do not spend the remaining budget on decorative styling while evidence, required slides, or renders are missing.
 
 ## Minimal synthetic invocation
 

@@ -7,7 +7,7 @@ Pass gates in this order: contract, science, evidence, delivery, rendering. A vi
 - Slide count, language, audience, duration, mandatory sections, and requested edit/adapt behavior match the actual task.
 - The required template/starting deck is the base of the output. Slide dimensions, master/layout names, theme, and required footer objects are retained.
 - Existing required content is not deleted in adapt mode. New content follows the template's visual hierarchy rather than overriding it arbitrarily.
-- Output paths and every original `output_contract` field are present.
+- Output paths and every original `output_contract` field are present. A contract-valid partial `result.json` is created before source interpretation and replaced as artifacts become real.
 
 ## Gate B — Scientific correctness
 
@@ -24,7 +24,7 @@ Record corrections in `change_records`. Do not change the source's scientific me
 
 ## Gate C — Evidence and notes
 
-- Every slide has a nonempty evidence list, including title, agenda, and conclusion slides.
+- Every final PPTX slide has a nonempty evidence list, including title, agenda, conclusion, and retained starting-deck slides. Missing or duplicate final slide numbers are audit failures.
 - Every non-navigational scientific statement maps to a precise page plus figure/table/section/equation or quote.
 - Evidence IDs are unique and all references resolve. Source IDs resolve to actual supplied files.
 - Visible source labels agree with the mapping.

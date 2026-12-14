@@ -12,7 +12,8 @@ Scientific slide generation often fails after a readable deck has been produced:
 - `scripts/inspect_inputs.py`: hashes and inventories actual case files, output contract, template layouts, PDFs, tools, and fonts.
 - `scripts/extract_pdf.py`: 1-based page text, source-page renders, metadata, and candidate evidence lines.
 - `scripts/extract_assets.py`: resolution-controlled PDF crops with source/page/clip provenance.
-- `scripts/build_deck.py`: validates `deck_spec.json` and builds editable PPTX in template-new or starting-deck-adapt mode.
+- `scripts/build_deck.py`: validates `deck_spec.json`, maps retained-slide evidence, and builds editable PPTX in template-new or starting-deck-adapt mode using template body bounds.
+- `scripts/edit_deck.py`: local run-format-preserving text edits, native table cells, image replacement with stable geometry/crop, notes, slide move/delete, and before/after records.
 - `scripts/evidence_audit.py`: checks exact quotes, visible numeric/unit tokens, and explicit derivations against cited PDF pages.
 - `scripts/render_check.py`: actual LibreOffice PDF export, per-slide PNGs/contact sheet, structural checks, and a separate visual-inspection record.
 - `scripts/finalize_result.py`: preserves plain-object or JSON-Schema output contracts, fills artifact provenance, and downgrades unaudited completion claims.
@@ -37,8 +38,11 @@ Set `SKILL_DIR` to this directory, then inspect the actual input:
 ```bash
 python3 "$SKILL_DIR/scripts/inspect_inputs.py" \
   --input /input --work /app/work --output /app/output
+python3 "$SKILL_DIR/scripts/finalize_result.py" \
+  --case /input/case.json --output-dir /app/output --status partial \
+  --uncertainty "Run initialized; artifacts pending"
 python3 "$SKILL_DIR/scripts/extract_pdf.py" \
-  --pdf /input/paper.pdf --out /app/work/sources/paper
+  --pdf /input/paper.pdf --source-id paper --out /app/work/sources/paper --no-render
 ```
 
 Read the actual source and create `/app/work/deck_spec.json` according to `references/deck-spec.md`. Then build and render:
@@ -60,12 +64,15 @@ python3 "$SKILL_DIR/scripts/evidence_audit.py" \
   --out /app/output/evidence_audit.json
 ```
 
-For an existing deck:
+For an existing deck, perform local edits first and append/rebuild only when needed (see `references/edit-operations.md`):
 
 ```bash
+python3 "$SKILL_DIR/scripts/edit_deck.py" \
+  --input /input/starting.pptx --operations /app/work/edits.json \
+  --out /app/work/edited.pptx --report /app/output/edit_operations.json
 python3 "$SKILL_DIR/scripts/build_deck.py" \
   --spec /app/work/adapt_spec.json \
-  --starting-deck /input/starting.pptx --mode adapt \
+  --starting-deck /app/work/edited.pptx --mode adapt \
   --output /app/output/presentation.pptx
 ```
 
@@ -82,7 +89,7 @@ The finalizer forces `partial` if required artifacts, real renders, visual inspe
 
 ## Outputs
 
-The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `run_record.json`, and `result.json`. Actual case contract fields take precedence and are preserved.
+The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `edit_operations.json` when applicable, `run_record.json`, and `result.json`. Actual case contract fields take precedence and are preserved.
 
 ## Regression test
 
@@ -90,7 +97,7 @@ The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/sl
 python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
 ```
 
-The test generates synthetic files, checks PPTX reopening, native tables, notes, evidence IDs, real PDF/PNG export, output-contract preservation, and partial-status enforcement. It does not view images or assess scientific correctness.
+The 25-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, and negative audits. It does not view images or assess scientific correctness.
 
 ## Scope and limitations
 

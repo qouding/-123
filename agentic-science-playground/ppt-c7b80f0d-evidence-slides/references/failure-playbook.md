@@ -23,7 +23,7 @@ Inventory layouts and select the closest actual layout. Use its theme and dimens
 
 ## Starting deck must be adapted
 
-Use `--mode adapt`; never clear its slides. Read the existing slide inventory and task to identify the requested targets. Preserve required slides and speaker notes, edit only relevant objects, and append/insert new material coherently. The generic builder appends new slides; if reordering or editing existing slides is required, perform targeted `python-pptx` operations and record them.
+Use `--mode adapt`; never clear the whole deck. Read the existing slide inventory and task to identify targets. Preserve required slides and notes, use `edit_deck.py` for local text/table/image/notes/move/delete operations, and append/build only genuinely new or rebuilt pages. Keep `edit_operations.json`, map every retained final slide in `unchanged_slide_evidence`, and remap final slide numbers after moves/deletions. The builder itself never deletes existing slides in adapt mode.
 
 ## Fonts are missing
 

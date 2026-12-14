@@ -58,7 +58,14 @@ Use `max_slides`, `exact_slides`, or neither according to the task; do not inven
     "Direct attention to the comparator and explain the supported interpretation.",
     "State a material condition that should not consume limited visible space."
   ],
-  "transition": "This result motivates the next robustness check."
+  "transition": "This result motivates the next robustness check.",
+  "narrative_role": "primary_result",
+  "duration_sec": 90,
+  "gold_standard": {
+    "must_state": ["Exact supported result and evaluated condition"],
+    "must_not_state": ["Causality or generalization not established by the source"],
+    "required_evidence_ids": ["E07"]
+  }
 }
 ```
 
@@ -68,6 +75,24 @@ Use `max_slides`, `exact_slides`, or neither according to the task; do not inven
 - `append_notes`: append to existing notes instead of replacing them.
 - `source_label`: optional override; otherwise generated from evidence. Keep it compact and consistent.
 - `notes`: string or list. Must add delivery value beyond visible text.
+- `narrative_role` and `duration_sec`: make page order and time allocation auditable; their sum should fit the task duration.
+- `gold_standard`: records the necessary statements, prohibited overclaims, and evidence IDs that a reviewer must check.
+
+For adapt mode, add top-level `unchanged_slide_evidence` records for every retained slide not present in `slides`:
+
+```json
+{
+  "slide_number": 2,
+  "title": "Actual retained slide title",
+  "claim": "Actual retained scientific claim",
+  "visible_text": "Optional source-review copy; the audit reads the PPTX itself",
+  "evidence": [{"evidence_id": "E-U02", "source_id": "paper", "kind": "figure", "page": 4, "label": "Fig. 1", "supports": "Retained slide claim"}],
+  "numeric_exclusions": [],
+  "gold_standard": {"must_state": ["Retained supported takeaway"]}
+}
+```
+
+`slide_number` is the final 1-based position after any moves/deletions. A targeted slide and an unchanged record may not share a number. The evidence audit rejects missing or duplicate final-slide records.
 
 ## Content blocks
 
@@ -176,4 +201,4 @@ A slide may declare `numeric_exclusions` for non-scientific values such as a pre
 - Three/four blocks: two-column grid; the third of three spans the lower row.
 - More than four: vertical stack, usually a signal to reduce density or split if allowed.
 
-The content region starts below the title and ends above the source label. Explicit coordinates must remain within the actual slide and avoid template objects. Run `render_check.py` and view every page regardless of automatic validation.
+The content region uses the selected layout's actual body-placeholder geometry when available, then a conservative fallback otherwise. Explicit coordinates must remain within the actual slide and avoid template objects. Run `render_check.py` and view every page regardless of automatic validation.

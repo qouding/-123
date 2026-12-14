@@ -22,19 +22,35 @@ Command:
 python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
 ```
 
-Observed checks, all passed:
+Version 1.1.0 observed 25 checks, all recorded as `true` in the JSON report:
 
-1. generated PPTX reopens with two slides;
-2. table remains a native PowerPoint table;
-3. speaker notes survive save/reopen;
-4. two synthetic evidence IDs resolve;
-5. LibreOffice produces a real PDF;
-6. two real per-slide PNGs are produced;
-7. requesting `complete` without visual/scientific audits is downgraded to `partial`;
-8. an unknown custom output-contract field is preserved;
-9. the contract's presentation field is populated with the actual relative path.
+1. early partial `result.json` exists before deck generation;
+2. early custom output-contract field is preserved;
+3. generated PPTX reopens with two slides;
+4. table remains a native PowerPoint table;
+5. speaker notes survive save/reopen;
+6. synthetic evidence IDs resolve;
+7. LibreOffice produces a real PDF;
+8. two real per-slide PNGs are produced;
+9. unaudited `complete` is downgraded to `partial`;
+10. final custom contract field is preserved;
+11. contract presentation path is populated;
+12. cross-run replacement preserves text formatting and handles all occurrences without recursion;
+13. picture replacement preserves geometry and crop;
+14. native table-cell edit persists;
+15. slide move/delete and notes update persist;
+16. master count is unchanged and seven local change records are written;
+17. multi-block content uses the template body-placeholder bounds;
+18. targeted plus unchanged records cover every final adapted slide;
+19. adapted title inherits template size/color without explicit overrides;
+20. quote normalization handles line-break hyphenation and dash variants;
+21. safe arithmetic derivation is recomputed;
+22. initial PDF extraction is text-only;
+23. selective rendering produces only the requested evidence page;
+24. full quote/number/unit/derivation audit passes on a real synthetic PDF;
+25. a deliberately inserted unsupported `3.0 arbitrary-unit` is rejected.
 
-The script explicitly reports that it neither assesses scientific quality nor performs visual inspection.
+The script explicitly reports that it neither assesses scientific quality nor performs visual inspection. The version 1.1.0 two-slide contact sheet was additionally opened and inspected; its technical report contained no errors or warnings.
 
 ## Additional branch tests
 

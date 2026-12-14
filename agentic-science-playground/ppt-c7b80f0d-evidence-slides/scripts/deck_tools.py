@@ -195,6 +195,34 @@ def validate_spec(spec: dict[str, Any], base_dir: str | Path, mode: str = "new",
                             errors.append(f"{bprefix} {coordinate} must be positive")
                     except (TypeError, ValueError):
                         errors.append(f"{bprefix} {coordinate} must be numeric inches")
+    unchanged = spec.get("unchanged_slide_evidence", [])
+    unchanged_numbers: set[int] = set()
+    if unchanged and mode != "adapt":
+        warnings.append("unchanged_slide_evidence is ignored in new mode")
+    for record in unchanged:
+        number = int(record.get("slide_number", 0))
+        prefix = f"unchanged_slide[{number}]"
+        if not 1 <= number <= existing_count:
+            errors.append(f"{prefix} outside existing deck")
+        if number in unchanged_numbers or number in targets:
+            errors.append(f"{prefix} duplicates a mapped/targeted slide")
+        unchanged_numbers.add(number)
+        for key in ("title", "claim", "evidence"):
+            if not record.get(key):
+                errors.append(f"{prefix} missing {key}")
+        for item in record.get("evidence", []):
+            eid = str(item.get("evidence_id", ""))
+            if not eid or eid in seen_evidence_ids:
+                errors.append(f"{prefix} missing/duplicate evidence_id {eid}")
+            seen_evidence_ids.add(eid)
+            if any(item.get(key) in (None, "") for key in REQUIRED_EVIDENCE):
+                errors.append(f"{prefix} evidence {eid} lacks required source fields")
+            if source_ids and str(item.get("source_id")) not in source_ids:
+                errors.append(f"{prefix} evidence {eid} has unknown source_id")
+    if mode == "adapt" and existing_count:
+        uncovered = sorted(set(range(1, existing_count + 1)) - targets - unchanged_numbers)
+        if uncovered:
+            warnings.append(f"Existing slides lack evidence records: {uncovered}; add unchanged_slide_evidence or targeted slide specs")
     return {
         "valid": not errors,
         "errors": errors,
@@ -205,10 +233,16 @@ def validate_spec(spec: dict[str, Any], base_dir: str | Path, mode: str = "new",
     }
 
 
-def auto_positions(blocks: list[dict[str, Any]], slide_width: float, slide_height: float) -> list[dict[str, float]]:
-    """Deterministic inch-based fallback layout within a conservative content area."""
-    left, right = 0.62, slide_width - 0.62
-    top, bottom = 1.38, slide_height - 0.62
+def auto_positions(blocks: list[dict[str, Any]], slide_width: float, slide_height: float, content_bounds: dict[str, float] | None = None) -> list[dict[str, float]]:
+    """Deterministic layout within the actual template body region when available."""
+    if content_bounds:
+        left = content_bounds["x"]
+        top = content_bounds["y"]
+        right = left + content_bounds["w"]
+        bottom = top + content_bounds["h"]
+    else:
+        left, right = 0.62, slide_width - 0.62
+        top, bottom = 1.38, slide_height - 0.62
     width, height = right - left, bottom - top
     count = max(1, len(blocks))
     positions: list[dict[str, float]] = []
