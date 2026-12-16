@@ -442,6 +442,52 @@ def audit_asset_map(
                 )
 
 
+def audit_cross_figure_consistency(
+    figure_styles: dict[str, dict[str, Any]],
+    style_config: Any,
+    errors: list[str],
+) -> None:
+    """Detect clear cross-figure style drift (series-consistency dimension).
+
+    Lenient by design: only flags a figure whose fonts share NONE of the declared
+    series fonts and that has no registered override. Semantic colors and
+    per-figure sizes are intentionally not compared, to avoid false positives.
+    """
+    if len(figure_styles) < 2 or not isinstance(style_config, dict):
+        return
+    typography = style_config.get("typography")
+    if not isinstance(typography, dict):
+        return
+
+    def norm_font(value: Any) -> str:
+        return re.sub(r"\s+", " ", str(value).strip().strip("'\"")).lower()
+
+    shared_raw: list[str] = []
+    family = typography.get("font_family")
+    if isinstance(family, str) and family.strip():
+        shared_raw.append(family)
+    fallbacks = typography.get("fallbacks", [])
+    if isinstance(fallbacks, list):
+        shared_raw.extend(item for item in fallbacks if isinstance(item, str) and item.strip())
+    shared = {norm_font(item) for item in shared_raw}
+    if not shared:
+        return
+    overrides = style_config.get("figure_overrides", {})
+    if not isinstance(overrides, dict):
+        overrides = {}
+    for figure_id, info in figure_styles.items():
+        used = {norm_font(item) for item in info.get("font_families", set()) if str(item).strip()}
+        if not used or (used & shared):
+            continue
+        override = overrides.get(figure_id)
+        if isinstance(override, dict) and override.get("font_family"):
+            continue
+        errors.append(
+            f"cross-figure {figure_id}: fonts {sorted(used)} share none of the series fonts "
+            f"{sorted(shared)}; use the shared font or register a figure_overrides entry"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path, help="production_plan.json")
@@ -506,6 +552,7 @@ def main() -> int:
                     audit_field_spec(result, field, "result", errors)
             audit_result_figures(result, result_spec, figures, output, errors)
 
+    style_config_document: Any = None
     for key, default in (("asset_map", "asset_map.json"), ("style_config", "style_config.json")):
         relative = plan.get(key, default)
         if relative is None:
@@ -517,9 +564,12 @@ def main() -> int:
         if document is not None and key == "style_config":
             if not isinstance(document, dict):
                 errors.append("style config: root must be an object")
-            elif "case_id" in document and document["case_id"] != case_id:
-                errors.append("style config: case_id does not match production plan")
+            else:
+                style_config_document = document
+                if "case_id" in document and document["case_id"] != case_id:
+                    errors.append("style config: case_id does not match production plan")
 
+    figure_styles: dict[str, dict[str, Any]] = {}
     for index, figure in enumerate(figures):
         if not isinstance(figure, dict) or not isinstance(figure.get("figure_id"), str):
             errors.append(f"figures[{index}]: missing string figure_id")
@@ -539,6 +589,7 @@ def main() -> int:
                 svg_hash = hashlib.sha256(path.read_bytes()).hexdigest()
                 svg_info = svg_details(path, errors)
                 if svg_info:
+                    figure_styles[figure_id] = svg_info
                     required_nodes = figure.get("required_node_ids", [])
                     required_edge_ids = set(figure.get("required_edge_ids", []))
                     edge_requirements = figure.get("required_edges", [])
@@ -663,6 +714,9 @@ def main() -> int:
             png_ratio = png_size[0] / png_size[1]
             if abs(svg_ratio - png_ratio) / max(svg_ratio, png_ratio) > 0.01:
                 errors.append(f"{figure_id}: SVG and PNG aspect ratios differ by more than 1%")
+
+    if plan.get("cross_figure_check", True):
+        audit_cross_figure_consistency(figure_styles, style_config_document, errors)
 
     summary = {
         "passed": not errors,

@@ -131,6 +131,8 @@
 python scripts/audit_run.py --plan /app/work/production_plan.json --output /app/output
 ```
 
-审计器检查：文件存在且位于输出目录；JSON 可解析；必填字段类型、枚举和数组项；`result.json ↔ 计划 ↔ 实际文件` 的图稿 ID 与路径；可见 SVG 节点/连线、起终点、素材实例、文本及重复次数、实际样式属性和可编辑元素；PNG 签名、全 chunk CRC、尺寸、SVG 来源哈希；SVG/PNG 方向及宽高比；素材映射声明和可用资产哈希。
+审计器检查：文件存在且位于输出目录；JSON 可解析；必填字段类型、枚举和数组项；`result.json ↔ 计划 ↔ 实际文件` 的图稿 ID 与路径；可见 SVG 节点/连线、起终点、素材实例、文本及重复次数、实际样式属性和可编辑元素；PNG 签名、全 chunk CRC、尺寸、SVG 来源哈希；SVG/PNG 方向及宽高比；素材映射声明和可用资产哈希；以及跨图字体一致性（见下）。
+
+跨图一致性检查（`cross_figure_check`，默认开启）：当 `style_config.json` 声明 `typography.font_family` 与 `fallbacks` 时，若某图 SVG 实际字体与系列字体集合完全无交集、且 `figure_overrides` 未登记该图覆盖，则报跨图漂移。该项只针对「系列字体统一」这一明确信号，刻意不比较语义色、逐图字号或线宽，以免误报；确需整图换字体时登记 `figure_overrides[figure_id].font_family`，或在计划中设 `cross_figure_check: false`。
 
 审计器**不能**判断生成图片中的素材视觉身份、科学语义、连线位置、文字是否重叠或整体美观。因此审计通过后仍须逐张看图，并将源图与结果对照。
