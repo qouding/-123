@@ -11,6 +11,7 @@
 - `scripts/inventory_inputs.py`：盘点输入路径、哈希、常见图像尺寸、重复文件及原始输出合同。
 - `scripts/audit_run.py`：交叉核对结果合同与实际文件，检查可见 SVG 科学结构、素材实例、实际样式及 PNG 来源哈希，并做跨图字体一致性检查。
 - `scripts/render_svg.py`：依次尝试 CairoSVG、rsvg-convert、Inkscape，生成尺寸一致且绑定最终 SVG SHA-256 的 PNG。
+- `scripts/probe_glyphs.py`：读字体 cmap 校验是否覆盖图中全部字符，缺字（会渲染成方框）时推荐环境支持的 CJK 字体；不渲染、不联网。
 - `SUBMISSION.md`：任务选择、设计说明、已执行验证和限制。
 
 ## 调用方式
