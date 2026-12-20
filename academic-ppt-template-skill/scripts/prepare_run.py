@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 
 
+INITIAL_UNCERTAINTY = "Initialization only: scientific analysis, slide construction, evidence verification, and final validation are not complete."
+
 
 def utc_now() -> str:
     """Return an ISO-8601 UTC timestamp."""
@@ -506,7 +508,7 @@ def base_result(case_id: Any, schema: dict[str, Any], factory: PlaceholderFactor
     result["case_id"] = case_id if isinstance(case_id, (str, int, float)) and not isinstance(case_id, bool) else ""
     result["status"] = "partial"
     result["sources"] = []
-    initial_uncertainty = "Initialization only: scientific analysis, slide construction, evidence verification, and final validation are not complete."
+    initial_uncertainty = INITIAL_UNCERTAINTY
     initial_change = "Created an early honest partial result before inventory and processing."
     result["uncertainties"] = [
         message_placeholder(initial_uncertainty, property_schema(schema, "uncertainties"), "uncertainties", factory)
@@ -590,7 +592,8 @@ def main(argv: list[str] | None = None) -> int:
             "stages": {"partial_result": {"status": "completed", "completed": True}, "input_inventory": {"status": "pending", "completed": False}},
             "output_contract": schema,
             "runtime": runtime,
-            "resume_instruction": "Minimal checkpoint written before PDF inspection; do not mark pending scientific or visual work complete."
+            "resume_instruction": "Minimal checkpoint written before PDF inspection; do not mark pending scientific or visual work complete.",
+            "operational_uncertainties": [INITIAL_UNCERTAINTY]
         }
         write_json_atomic(state_path, early_state)
     except OSError as exc:
@@ -705,6 +708,11 @@ def main(argv: list[str] | None = None) -> int:
         "output_contract": copy.deepcopy(case.get("output_contract")),
         "requirements": requirements,
         "errors": errors,
+        "operational_uncertainties": list(dict.fromkeys([
+            INITIAL_UNCERTAINTY,
+            *errors,
+            *( ["The supplied deadline had already expired when initialization checkpointed; later stages remain pending."] if deadline_record["expired_at_checkpoint"] else [] ),
+        ])),
         "skipped_inputs": skipped,
         "runtime": runtime,
         "resume_instruction": "Update this checkpoint after each real stage; do not mark a pending or unverified stage complete.",

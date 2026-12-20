@@ -50,26 +50,52 @@ def issue(severity: str, code: str, message: str, slide: int | None = None, shap
     return record
 
 
+def shape_text_frames(shape: Any) -> list[Any]:
+    frames = [shape.text_frame] if getattr(shape, "has_text_frame", False) else []
+    if getattr(shape, "has_table", False):
+        frames.extend(cell.text_frame for row in shape.table.rows for cell in row.cells)
+    return frames
+
+
 def explicit_font_sizes(shape: Any) -> list[float]:
     values = []
-    if not getattr(shape, "has_text_frame", False):
-        return values
-    for paragraph in shape.text_frame.paragraphs:
-        for run in paragraph.runs:
-            if run.font.size is not None:
-                values.append(run.font.size.pt)
+    for frame in shape_text_frames(shape):
+        for paragraph in frame.paragraphs:
+            for run in paragraph.runs:
+                if run.font.size is not None:
+                    values.append(run.font.size.pt)
     return values
 
 
 def explicit_font_names(shape: Any) -> list[str]:
     values = []
-    if not getattr(shape, "has_text_frame", False):
-        return values
-    for paragraph in shape.text_frame.paragraphs:
-        for run in paragraph.runs:
-            if run.font.name:
-                values.append(run.font.name)
+    for frame in shape_text_frames(shape):
+        for paragraph in frame.paragraphs:
+            for run in paragraph.runs:
+                if run.font.name:
+                    values.append(run.font.name)
     return values
+
+
+def chart_font_sizes(shape: Any) -> list[float]:
+    if not getattr(shape, "has_chart", False):
+        return []
+    values: set[float] = set()
+    try:
+        if shape.chart.font.size is not None:
+            values.add(float(shape.chart.font.size.pt))
+    except (AttributeError, TypeError, ValueError):
+        pass
+    for element in shape.chart._chartSpace.iter():
+        if not isinstance(element.tag, str) or element.tag.rsplit("}", 1)[-1] not in {"defRPr", "rPr"}:
+            continue
+        raw = element.attrib.get("sz")
+        try:
+            if raw is not None and float(raw) > 0:
+                values.add(float(raw) / 100.0)
+        except ValueError:
+            continue
+    return sorted(values)
 
 
 def estimate_shape_overflow(shape: Any) -> dict[str, Any] | None:
@@ -158,6 +184,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--expected-slides", type=int)
     parser.add_argument("--minimum-body-pt", type=float, default=16.0)
+    parser.add_argument("--minimum-native-pt", type=float, default=12.0, help="Diagnostic floor for native table/chart text; warnings still require actual PNG review")
+    parser.add_argument("--minimum-effective-dpi", type=float, default=120.0, help="Diagnostic floor based on cropped source pixels divided by display inches")
     parser.add_argument("--image-ratio-tolerance", type=float, default=0.02)
     parser.add_argument("--bounds-tolerance-in", type=float, default=0.02)
     return parser.parse_args()
@@ -279,6 +307,22 @@ def main() -> int:
                         issues.append(issue("warning", "possible_text_overflow", "Text demand exceeds estimated shape capacity; inspect rendered slide", slide_number, shape.name, estimate=overflow))
                 if is_body and not is_caption:
                     content_shapes.append(shape)
+            if getattr(shape, "has_table", False):
+                sizes = explicit_font_sizes(shape)
+                names = explicit_font_names(shape)
+                all_font_names.update(names)
+                shape_record["native_table_text"] = {"explicit_font_sizes_pt": sizes, "explicit_font_names": sorted(set(names)), "minimum_diagnostic_pt": args.minimum_native_pt}
+                if not sizes:
+                    issues.append(issue("warning", "native_font_unspecified", "Native table text has no explicit run size; inherited size and rendered legibility require inspection", slide_number, shape.name))
+                elif min(sizes) < args.minimum_native_pt:
+                    issues.append(issue("warning", "native_font_below_minimum", f"Native table text reaches {min(sizes):g} pt below the {args.minimum_native_pt:g} pt diagnostic floor", slide_number, shape.name, actual_sizes_pt=sizes))
+            if getattr(shape, "has_chart", False):
+                sizes = chart_font_sizes(shape)
+                shape_record["native_chart_text"] = {"declared_font_sizes_pt": sizes, "minimum_diagnostic_pt": args.minimum_native_pt, "coverage": "chart XML declarations, not all rendered labels"}
+                if not sizes:
+                    issues.append(issue("warning", "native_font_unspecified", "Native chart has no discoverable text-size declaration; rendered labels require inspection", slide_number, shape.name))
+                elif min(sizes) < args.minimum_native_pt:
+                    issues.append(issue("warning", "native_font_below_minimum", f"Native chart text reaches {min(sizes):g} pt below the {args.minimum_native_pt:g} pt diagnostic floor", slide_number, shape.name, actual_sizes_pt=sizes))
             if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 try:
                     native_width, native_height = shape.image.size
@@ -288,22 +332,29 @@ def main() -> int:
                     display_ratio = shape.width / shape.height if shape.height else 0
                     distortion = abs(display_ratio / source_ratio - 1.0) if source_ratio else None
                     alternative_text = shape._element.nvPicPr.cNvPr.get("descr")
+                    display_width_in = shape.width / 914400
+                    display_height_in = shape.height / 914400
+                    dpi_x = visible_width / display_width_in if display_width_in > 0 else None
+                    dpi_y = visible_height / display_height_in if display_height_in > 0 else None
+                    effective_dpi = min(value for value in (dpi_x, dpi_y) if value is not None) if dpi_x is not None and dpi_y is not None else None
                     shape_record["picture"] = {
                         "native_px": [native_width, native_height],
                         "display_ratio": round(display_ratio, 6),
                         "visible_source_ratio": round(source_ratio, 6),
                         "relative_distortion": round(distortion, 6) if distortion is not None else None,
+                        "effective_dpi": round(effective_dpi, 2) if effective_dpi is not None else None,
+                        "effective_dpi_method": "cropped source pixels divided by displayed inches",
                         "crop": [shape.crop_left, shape.crop_right, shape.crop_top, shape.crop_bottom],
                         "alternative_text": alternative_text,
                     }
-                    if distortion is None:
+                    if distortion is None or effective_dpi is None:
                         issues.append(issue("error", "invalid_picture_geometry", "Cannot determine picture geometry", slide_number, shape.name))
                     elif distortion > args.image_ratio_tolerance:
                         issues.append(issue("error", "picture_aspect_ratio", f"Picture aspect ratio differs by {distortion:.1%}", slide_number, shape.name, relative_distortion=distortion))
                     if not alternative_text:
                         issues.append(issue("warning", "missing_alternative_text", "Picture has no alternative text/caption metadata", slide_number, shape.name))
-                    if native_width < 500 or native_height < 300:
-                        issues.append(issue("warning", "low_resolution_picture", f"Native image is only {native_width}×{native_height}px; inspect legibility", slide_number, shape.name))
+                    if effective_dpi is not None and effective_dpi < args.minimum_effective_dpi:
+                        issues.append(issue("warning", "low_effective_dpi", f"Effective display resolution is {effective_dpi:.1f} DPI below the {args.minimum_effective_dpi:g} DPI diagnostic floor; inspect legibility", slide_number, shape.name, effective_dpi=round(effective_dpi, 2)))
                 except Exception as exc:
                     issues.append(issue("error", "unreadable_picture", str(exc), slide_number, shape.name))
             slide_record["shapes"].append(shape_record)

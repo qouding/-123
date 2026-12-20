@@ -81,20 +81,23 @@
 | 41 | damaged audit cannot pass success gate | 损坏 audit JSON 时拒绝 success。 |
 | 42 | restored reports still require real visual review | 恢复机械报告后仍拒绝 pending 视觉复核。 |
 
-当前实际报告位于隔离运行目录 `/tmp/ppt-v4-base-table-verbatim/self_test_report.json`，为 `status="passed"`、`check_count=42`、`passed_checks=42`、`error=null`；起止时间为 `2026-12-14T11:48:03.053449+00:00` 至 `2026-12-14T11:48:18.230757+00:00`，Python 3.12.4。提交包不包含临时二进制或这份运行报告。
+最终实际 `self_test_report.json` 为 `status="passed"`、`check_count=42`、`passed_checks=42`、`error=null`；起止时间为 `2026-12-20T07:26:57.644684+00:00` 至 `2026-12-20T07:27:32.846095+00:00`，Python 3.12.4。提交包不包含临时二进制或这份运行报告。
 
 ## 3. Pending 拒绝与真实正向成功是两个阶段
 
 smoke 特意证明视觉记录 pending 时必须拒绝 success，没有自动看图捷径。机械逻辑覆盖与真实科研判断也不能相互替代。
 
-当前代码的正向回路另行在 8 页 A→B 合成科研式案例中验证：每页有备注和时长，包含 3 个图表实际值、3 个表格数据行及各自来源复核；Agent 先查看真实源页和复核记录再迁移，成品也生成实际 PDF 和 8 张 PNG，第二次原样完整命令使用内容指纹复用机械产物。主代理打开当前联系表并形成逐页判断；高风险页的详细图在与已实际查看 PNG 的哈希一致时才保留那些观察。像素变化过的位图页另行打开高清图修正后才通过。最终 `/tmp/ppt-v4-realistic-verified.4cYdyg/output/result_validation.json` 为 `status=valid`、0 errors、0 warnings，复用与正向结果均只对该合成版本成立，详见 `SELF_TEST.md`。
+当前代码另有 `tests/story_render_recovery_test.py` 的 43 项主线/PDF 保真/恢复检查，以及 8 页 A→B 合成科研式案例。后者每页有备注和时长，共 16 个 speaker beats，包含 3 个图表实际值、3 个表格数据行及各自来源复核；Agent 先查看真实源页再迁移，成品生成实际 PDF 和 8 张 PNG，第二次原样完整命令使用内容指纹复用机械产物。最新首次机械流程为 22.173 s，同指纹复用为 2.497 s。主代理逐页打开当前 PNG；重建后仅在每张 PNG 哈希完全相同时重绑定相同观察到新 PPTX/PDF。最终 8 页和另一个 5 页恢复案例的 `result_validation.json` 均为 `status=valid`、0 errors、0 warnings，复用与正向结果均只对该合成版本成立，详见 `SELF_TEST.md`。
 
 反向路径仍然保留：处于 review 的非完整证据、缺审核模板、pending 图像、残余问题或错误报告都不能转为 success。上述正向结果仅属于合成接口，不能外推真实论文、正式三案例增益或正式成绩。
 
 ## 4. 复跑与审查边界
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python tests/smoke_test.py --work-dir /tmp/academic-ppt-skill-test
+PYTHONDONTWRITEBYTECODE=1 python -B tests/smoke_test.py \
+  --work-dir /tmp/academic-ppt-skill-test
+PYTHONDONTWRITEBYTECODE=1 python -B tests/story_render_recovery_test.py \
+  --work-dir /tmp/academic-ppt-story-render-test
 ```
 
 新报告必须重新检查计数、预期返回码和 error，不得沿用旧的“42/42”文字替代执行。真实成功还需 Agent 实际看图并完成原文语义复核。完整门槛见 `result-json.md`。

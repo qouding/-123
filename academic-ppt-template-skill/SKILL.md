@@ -18,7 +18,9 @@ Read these as the task requires:
 - `references/artifact-budget.md`: 900-second global deadline, partial-first and resume.
 - `references/build-spec.md`: complete spec, `replace_content`, images, native table/chart, layout limits.
 - `references/evidence-spec.md`: per-claim semantic review, figure hashes/PDF pages, native and scanned-source review.
+- `references/story-and-fidelity.md`: research roles, conclusion dependencies, speaker beats, actual PDF text/font diagnostics.
 - `references/cross-template-migration.md`: starting deck A + target template B and every-source-object decisions.
+- `references/render-and-recovery.md`: full/build-only reuse, stale-render handling and operational-message cleanup.
 - `references/result-json.md`: all strict success gates.
 - `references/run-requirements.example.json`: synthetic field shape only; its zero hash is not executable.
 
@@ -68,13 +70,15 @@ For a starting deck or cross-template migration, also render and open the source
 
 ## 3. Freeze the page story and create current-case `deck_spec.json`
 
-Organize the supplied research problem → method → results → limitations → conclusion as appropriate to the task, not as a mandatory generic outline. Allocate per-slide time, notes and exact slide count. Each substantive page has a defensible takeaway rather than copied paragraphs.
+For a real academic case, explicitly cover `question`, `method`, `result`, `limitation`, and `conclusion` in `story.coverage`; roles may share pages and need not impose generic section titles or a rigid outline. Bind the conclusion to named results in the result role and give limitations sourced owners. Only actual case metadata with `synthetic_only: true` and a nonempty `synthetic_label` permits the synthetic exception. Allocate per-slide time, notes and exact slide count. Each substantive page has a defensible takeaway rather than copied paragraphs.
 
 Create `/app/work/deck_spec.json` following `build-spec.md`, with:
 
-- new page `layout`, or `source_slide` for in-place source editing;
-- title, concise bullets with unique `claim_ids`, optional takeaway, notes, duration and uncertainties;
-- independent sourced images using real `figures[].path`, `fit=contain` unless an intentional crop is reviewed;
+- stable unique page `id`, new page `layout`, or `source_slide` for in-place source editing;
+- title, concise bullets with local `claim_ids`, optional structured takeaway, notes, duration and uncertainties;
+- `story.key_results` and conclusion `uses_results` dependencies that resolve to sourced claims assigned to the result role;
+- `notes_beats` when structured narration is required: unique `beat_id`, nonempty text, positive duration, local `claim_ids`/`visual_ids`, and optional `transition_to`; beat durations sum to the slide duration and every beat must compile into actual reopened PPTX notes;
+- independent sourced images using real `figures[].path`, `fit=contain` unless an intentional crop is reviewed; assign page-local visual IDs when beats reference them;
 - native `tables[]` and `charts[]` when editable business data is available; register each actual chart numeric point and each table data row in `data_points`, with the source-page quote and real Agent review described in `evidence-spec.md`; provide per-object `native_visual_review` separately after checking object structure, units and labels;
 - `mapped_existing_text` for retained/rebuilt body/table text not already covered by bullets/takeaway;
 - every evidence item's `claim_id`, claim, input-relative source, positive page, actual quote, optional actual source SHA-256, and exact Agent semantic review record.
@@ -95,7 +99,7 @@ Only after comparing the claim and quote with original context write:
 }
 ```
 
-as `evidence[].semantic_review`. Text matching is not entailment. Keep author interpretation, Agent inference and estimated read-offs distinct. Every evidence item needs this review, and current bullet/evidence IDs must correspond bidirectionally.
+as `evidence[].semantic_review`. Text matching is not entailment. Keep author interpretation, Agent inference and estimated read-offs distinct. Every evidence item needs this review and at least one local bullet, structured-takeaway or speaker-beat reference; every referenced claim ID must resolve in that page's evidence.
 
 A scanned/no-text PDF quote can use `human_visual_source_review` only after the Agent actually opens and reads the real source page image. The tool does not perform or prove that viewing. Record a specific reason and optional numeric region; unreadable or uncertain text stays partial. Full rules are in `evidence-spec.md`.
 
@@ -133,11 +137,13 @@ python "$SKILL_DIR/scripts/run_pipeline.py" \
 
 For in-place adaptation replace `--template` with `--starting-deck /input/actual-start.pptx`; for cross-template provide both. Keep paths/args stable for resume.
 
-The controller runs inventory if needed → build/migrate → audit with template/requirements → evidence verification → real PDF/PNG rendering → visual-review initialization. A normal full-run finish prints and preserves **`partial`** with next-step instructions. A returned zero at this stage is not final success.
+The controller refreshes inventory on every non-full-cache path, then runs build/migrate → audit with template/requirements → evidence verification → story validation → real PDF/PNG rendering → render-fidelity diagnostics → visual-review initialization. A normal full-run finish prints and preserves **`partial`** with next-step instructions. A returned zero at this stage is not final success.
 
-The controller saves `work/mechanical_cache.json`. Repeating the unchanged full command can reuse a mechanically valid complete PPTX/PDF/PNG set without rebuilding. Its fingerprint binds case, spec, requirements, target/starting deck, every input file and every runtime Python script; the caches and all current artifact hashes must also agree. It still requires actual visual review and final validation, and does not clear existing observations. Any content/script change invalidates reuse and rebuilds the deck. `--no-reuse` forces a fresh mechanical run for a partial workflow, never a visual-review bypass. Full invocations preserve an already completed success; use distinct output/work directories for a new case version.
+`work/mechanical_cache.json` permits full mechanical reuse only when case, spec, requirements, target/starting deck, every input file, every runtime Python script, all independent reports and current PPTX/PDF/PNG hashes agree. It never skips actual visual review or final validation and does not clear existing observations. Any content/script change invalidates this cache. `--no-reuse` forces a fresh mechanical run for a partial workflow, never a visual-review bypass. Full invocations preserve an already completed success; use distinct output/work directories for a new case version.
 
-If running tools manually instead, use the exact commands in `build-spec.md`/`cross-template-migration.md`, then `render_deck.py`, `review_slides.py`, and `check_result.py`. Never claim PDF/PNG or template inheritance without the actual files/reports.
+After a later-stage failure, `work/build_stage_cache.json` may reuse only an unchanged, hash-validated editable build. Independent template/requirements audit, source and native-data verification, story validation, rendering and fidelity diagnostics all rerun. `build/run_metrics.json` records actual command durations and cache events; `request_count` stays `null` without Harness telemetry, and no baseline-Agent gain is inferred.
+
+If running tools manually instead, use the exact commands in `build-spec.md`/`cross-template-migration.md`, including `verify_story.py`, `render_deck.py` and `render_fidelity.py`, then `review_slides.py` and `check_result.py`. Never claim PDF/PNG or template inheritance without the actual files/reports.
 
 ## 6. Actually inspect every current slide PNG
 
@@ -148,6 +154,8 @@ Open `/app/output/rendered/contact_sheet.png` first for whole-deck consistency, 
 - page-specific `observations`, `issues`, and `release_recommendation=release` only after a fully clean reviewed page; otherwise use `partial`.
 
 Any false check or issue requires `release_recommendation=partial`; a clean reviewed page must explicitly use `release`, not leave the initial pending `partial`. Every current audit/render warning requires a matching agent disposition, reason and `visual_confirmation=true` after inspection. `accepted_after_inspection` can resolve a false-positive/benign warning; `residual_limitation` means final partial. Stale hashes or dispositions are rejected.
+
+PDF text extraction misses are inspection cues, not automatic clipping: reading order and table/chart interleaving can split otherwise visible paragraphs. Check the exact object in the PNG. Reconcile requested fonts through `fc-match` and actual PDF fonts through `pdffonts`, inspect glyph and line-wrap effects, and review native chart labels directly because ordinary PDF text coverage does not prove their readability. Native table/chart font-size and cropped-pixel/display-inch DPI diagnostics are warnings to resolve visually, not substitutes for that review. `render_text_color_matches_background` marks text whose rendered colour matches the colour behind it, typically a dark cover title inheriting the master style; set `title_color`/`subtitle_color`, rebuild, and inspect the PNG.
 
 The review script validates records and hashes; it does not see images. Pending, incomplete checks, unresolved issues or residual limitations cannot be converted to success by writing generic observations or by an exit code.
 
@@ -165,11 +173,13 @@ This validates review then runs `check_result.py`; any final error restores `par
 
 1. Original output contract and case ID pass, actual PPTX exists, recognized artifact paths exist inside output root, no output symlinks/secrets.
 2. Build `success`; audit `pass/review` with independent case requirements and target-template checks performed; render `rendered/rendered_with_warnings` with actual PDF and matching PNG count.
-3. Build/audit/render/evidence/review hashes all target the current PPTX.
+3. Build/audit/render/evidence/story/review hashes all target the current PPTX; fidelity additionally binds the current PDF and its report SHA-256.
 4. Evidence report is `pass` and accepted: no pending claim or per-native-object/data review; every chart series point is bound to its actual cached PPTX value and source quote, and every table data row agrees with actual cells and its source/review record. Source/page/hash/figure association/body registration must also pass.
-5. Review report is `pass` and accepted: every current PNG truly reviewed, no residual limitation or unacknowledged issue, all warnings dispositioned.
-6. Cross-template runs additionally have migration report `success` and builder return code 0, with no unresolved required source objects/equivalents.
-7. Final `result_validation.json` has no errors and check_result returns 0. Review any generic warning honestly; if completeness cannot be proven, retain partial.
+5. Story report is `pass` and accepted: real academic cases have all five research roles, conclusion-to-result dependencies, local claim/visual references, beat-duration closure and actual reopened-PPTX notes. This establishes structure, not scientific entailment.
+6. Render fidelity has available text coverage and current PPTX/PDF identities. Every audit, extraction, bounds, font or other render warning has a real Agent PNG disposition.
+7. Review report is `pass` and accepted: every current PNG truly reviewed, no residual limitation or unacknowledged issue, all warnings dispositioned.
+8. Cross-template runs additionally have migration report `success` and builder return code 0, with no unresolved required source objects/equivalents.
+9. Final `result_validation.json` has no errors and check_result returns 0. Review any generic warning honestly; if completeness cannot be proven, retain partial.
 
 ## 8. Failure and budget recovery
 
@@ -178,8 +188,11 @@ This validates review then runs `check_result.py`; any final error restores `par
 - **Missing layout/placeholder**: use a compatible real layout and editable textbox only with logged substitution; wrong target/theme or no usable layout is partial.
 - **Text overflow**: remove repetition, move detail to notes, rebalance or split only if allowed; do not shrink below readable limits.
 - **Figure/native data problem**: preserve source provenance and log failure; never stretch or invent data. Native editable objects still need evidence and visual review.
+- **Story/beat mismatch**: add the actual sourced result/limitation or correct local IDs and timing; do not delete a conclusion dependency merely to pass.
 - **SmartArt/OLE/formula**: do not claim automatic equivalence. Resolve explicitly or identify source shape and limitation in partial.
-- **Font/export failure**: record observed fonts/tools/stderr, retain editable PPTX/evidence, do not fabricate renders.
+- **Font/export/fidelity failure**: record observed fonts/tools/stderr and unavailable diagnostics, retain editable PPTX/evidence, do not fabricate renders or text-coverage approval.
 - **Repeated failure/deadline**: after two failures with one method, stop retrying it. Preserve partial outputs and reports; never sacrifice the review reserve for more decoration.
 
-Before returning, independently confirm current file paths/hashes, all original fields, precise uncertainties/changes and reproduction commands. The strongest last check is chronological: editable build → independent audit → per-claim evidence acceptance → current render → actual Agent image review → final validation. Any unfinished link means `partial`.
+Before returning, independently confirm current file paths/hashes, all original fields, precise uncertainties/changes and reproduction commands. Initialization placeholders and controller errors are tracked verbatim; only after every other final gate passes may the controller remove those resolved operational messages from current uncertainties. It must preserve Agent-authored scientific limitations and the failure history in `changes`.
+
+The strongest last check is chronological: editable build → independent audit → per-claim evidence acceptance → story/actual-notes validation → current render and fidelity diagnostics → actual Agent image review → final validation. Any unfinished link means `partial`.

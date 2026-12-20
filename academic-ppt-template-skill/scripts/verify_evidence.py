@@ -706,8 +706,10 @@ class EvidenceVerifier:
             if not isinstance(page.get(key), list):
                 self.report.error("slide_field_type", f"Slide {key} must be an array", slide=number, field=key)
         takeaway = page.get("takeaway")
-        if takeaway is not None and not isinstance(takeaway, str):
-            self.report.error("takeaway_type", "takeaway must be a string or null", slide=number)
+        if takeaway is not None and not isinstance(takeaway, (str, dict)):
+            self.report.error("takeaway_type", "takeaway must be a string, an object with text/claim_ids, or null", slide=number)
+        if isinstance(takeaway, dict) and not isinstance(takeaway.get("text"), str):
+            self.report.error("takeaway_text_type", "Structured takeaway requires text as a string", slide=number)
         uncertainties = page.get("uncertainties")
         if isinstance(uncertainties, list):
             for index, item in enumerate(uncertainties):
@@ -737,13 +739,37 @@ class EvidenceVerifier:
             if len(ids) != len(set(ids)):
                 self.report.error("duplicate_bullet_claim_id", "A bullet repeats a claim_id", **context)
             bullet_claims.update(ids)
+        beats = page.get("notes_beats", [])
+        if not isinstance(beats, list):
+            self.report.error("notes_beats_type", "notes_beats must be an array", slide=number)
+            beats = []
+        for beat_index, beat in enumerate(beats):
+            context = {"slide": number, "beat_index": beat_index}
+            if not isinstance(beat, dict):
+                self.report.error("notes_beat_type", "Each speaker beat must be an object", **context)
+                continue
+            ids = beat.get("claim_ids", [])
+            if not isinstance(ids, list) or any(not isinstance(item, str) or not item.strip() for item in ids):
+                self.report.error("beat_claim_ids_type", "Beat claim_ids must be an array of non-empty strings", **context)
+                continue
+            if len(ids) != len(set(ids)):
+                self.report.error("duplicate_beat_claim_id", "A speaker beat repeats a claim_id", **context)
+            bullet_claims.update(ids)
+        takeaway = page.get("takeaway")
+        takeaway_claims = page.get("takeaway_claim_ids", takeaway.get("claim_ids", []) if isinstance(takeaway, dict) else [])
+        if not isinstance(takeaway_claims, list) or any(not isinstance(item, str) or not item.strip() for item in takeaway_claims):
+            self.report.error("takeaway_claim_ids_type", "takeaway_claim_ids must be an array of non-empty strings", slide=number)
+        else:
+            if len(takeaway_claims) != len(set(takeaway_claims)):
+                self.report.error("duplicate_takeaway_claim_id", "A structured takeaway repeats a claim_id", slide=number)
+            bullet_claims.update(takeaway_claims)
         evidence_claims: set[str] = set()
         for index, item in enumerate(evidence_items):
             self._check_evidence_item(number, index, item, deck_slide, evidence_claims)
         for missing in sorted(bullet_claims - evidence_claims):
-            self.report.error("claim_missing_evidence", f"Bullet claim_id {missing!r} has no evidence entry", slide=number, claim_id=missing)
+            self.report.error("claim_missing_evidence", f"Referenced claim_id {missing!r} has no evidence entry", slide=number, claim_id=missing)
         for unreferenced in sorted(evidence_claims - bullet_claims):
-            self.report.error("evidence_missing_bullet", f"Evidence claim_id {unreferenced!r} is not referenced by any bullet", slide=number, claim_id=unreferenced)
+            self.report.error("evidence_missing_bullet", f"Evidence claim_id {unreferenced!r} is not referenced by any bullet, structured takeaway or speaker beat", slide=number, claim_id=unreferenced)
         for index, figure in enumerate(figures):
             self._check_figure(number, index, figure, deck_slide)
         self._check_existing_body(number, page, deck_slide)
@@ -1218,9 +1244,9 @@ class EvidenceVerifier:
         normalized_expected = [normalized_text(value).casefold() for value in expected_values] if expected_values is not None else None
         normalized_actual = [normalized_text(value).casefold() for value in actual_values]
         if expected_values is None or not expected_values:
-            self.report.error("native_table_row_values", "Every table row needs a nonempty values array with text/finite numeric cells", row_index=row_index, **context)
+            self.report.error("native_table_row_values", "Every table row needs a nonempty values array with text/finite numeric cells", **context)
         elif normalized_expected != normalized_actual:
-            self.report.error("native_table_cells_mismatch", "Declared row values differ from actual table cells", row_index=row_index, declared_values=expected_values, actual_values=actual_values, **context)
+            self.report.error("native_table_cells_mismatch", "Declared row values differ from actual table cells", declared_values=expected_values, actual_values=actual_values, **context)
         record["declared_values"] = expected_values
         record["actual_values"] = actual_values
         record["actual_matches_declaration"] = normalized_expected == normalized_actual if normalized_expected is not None else False
@@ -1262,7 +1288,7 @@ class EvidenceVerifier:
                     supported = normalized_text(value).casefold() in normalized_quote
                 check_results.append({"column": column_index, "value": value, "supported_by_quote": supported})
                 if not supported:
-                    self.report.error("native_table_value_not_in_quote", "Direct table row value does not occur in its own registered source quote", row_index=row_index, column=column_index, value=value, **context)
+                    self.report.error("native_table_value_not_in_quote", "Direct table row value does not occur in its own registered source quote", column=column_index, value=value, **context)
             record["cell_literal_checks"] = check_results
             record["source_supported_by_literal"] = all(item["supported_by_quote"] for item in check_results)
         if human_record is not None:

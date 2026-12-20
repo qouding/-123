@@ -33,6 +33,37 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def contract_message_text(value: Any, field: str = "uncertainties") -> str | None:
+    """Read only the message shapes emitted by prepare_run.add_runtime_message."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], str):
+        return value[0]
+    if isinstance(value, dict):
+        for key in (field.rstrip("s"), "message", "description", "text", "reason", "summary"):
+            if isinstance(value.get(key), str):
+                return value[key]
+    return None
+
+
+def clear_operational_uncertainties(result: dict[str, Any], messages: list[str]) -> int:
+    """Remove recorded controller placeholders/errors, never scientific prose.
+
+    Operational messages are logged verbatim when the controller creates them.
+    Matching only that closed set avoids deleting a scientist's limitation merely
+    because it happens to contain words such as "failed" or "partial".
+    """
+    operational = {message for message in messages if isinstance(message, str) and message}
+    uncertainties = result.get("uncertainties")
+    if not operational or not isinstance(uncertainties, list):
+        return 0
+    retained = [value for value in uncertainties if contract_message_text(value) not in operational]
+    removed = len(uncertainties) - len(retained)
+    if removed:
+        result["uncertainties"] = retained
+    return removed
+
+
 class Pipeline:
     def __init__(self, args: argparse.Namespace):
         self.args = args
@@ -48,6 +79,8 @@ class Pipeline:
         self.deadline = args.deadline_epoch or (time.time() + args.budget_seconds)
         self.started_monotonic = time.monotonic()
         self.commands: list[dict[str, Any]] = []
+        self.reuse_events: list[dict[str, Any]] = []
+        self.current_fingerprint: dict[str, Any] | None = None
         from prepare_run import PlaceholderFactory, contract_to_schema
         case_document = self.read(self.case)
         self.contract_schema = contract_to_schema(case_document.get("output_contract"))
@@ -79,6 +112,38 @@ class Pipeline:
         if self.result_path.is_file():
             state["result_sha256"] = sha256_file(self.result_path)
         self.dump(self.state_path, state)
+        self.emit_metrics(stage)
+
+    def emit_metrics(self, current_stage: str) -> None:
+        """Record measured controller/stage facts without inventing model telemetry."""
+
+        state = self.read(self.state_path) if self.state_path.is_file() else {}
+        spec_path = self.args.spec.resolve()
+        pptx_path = self.output / "presentation.pptx"
+        executed = [record for record in self.commands if isinstance(record.get("duration_sec"), (int, float))]
+        metrics = {
+            "schema_version": "1.0",
+            "updated_utc": utc_now(),
+            "current_stage": current_stage,
+            "case_id": self.read(self.case).get("case_id"),
+            "spec_sha256": sha256_file(spec_path) if spec_path.is_file() else None,
+            "pptx_sha256": sha256_file(pptx_path) if pptx_path.is_file() else None,
+            "controller_elapsed_sec": round(time.monotonic() - self.started_monotonic, 3),
+            "remaining_budget_sec": round(self.remaining(), 3),
+            "current_invocation": {
+                "executed_stages": executed,
+                "executed_stage_count": len(executed),
+                "child_stage_duration_sum_sec": round(sum(record["duration_sec"] for record in executed), 3),
+                "cache_events": self.reuse_events,
+            },
+            "persisted_stage_history": state.get("stages", {}),
+            "fingerprint_sha256": hashlib.sha256(json.dumps(self.current_fingerprint, sort_keys=True).encode("utf-8")).hexdigest() if self.current_fingerprint is not None else None,
+            "request_count": None,
+            "request_count_status": "not_supplied_by_this_controller; use Harness telemetry when available",
+            "baseline_agent_comparison": None,
+            "scope": "Measured local mechanical execution only; no model latency, scientific quality, baseline gain or official score is inferred",
+        }
+        self.dump(self.output / "build" / "run_metrics.json", metrics)
 
     def append_change(self, message: str, error: bool = False, target_status: str = "partial") -> None:
         if not self.result_path.is_file():
@@ -90,6 +155,7 @@ class Pipeline:
             add_runtime_message(result, "changes", message, self.contract_schema, self.factory)
         if error and isinstance(result.get("uncertainties"), list):
             add_runtime_message(result, "uncertainties", message, self.contract_schema, self.factory)
+            self.record_operational_uncertainty(message)
         artifacts = result.setdefault("artifacts", {})
         if isinstance(artifacts, dict):
             for key, relative in {
@@ -99,7 +165,10 @@ class Pipeline:
                 "evidence_map": "build/evidence_map.json",
                 "audit": "build/audit.json",
                 "evidence_verification": "build/evidence_verification.json",
+                "story_validation": "build/story_validation.json",
                 "render_report": "rendered/render_report.json",
+                "render_fidelity": "rendered/render_fidelity.json",
+                "run_metrics": "build/run_metrics.json",
                 "visual_review_manifest": "review/slide_reviews.json",
                 "visual_review_validation": "review/review_validation.json",
             }.items():
@@ -111,6 +180,20 @@ class Pipeline:
             if key in result and not result.get(key) and candidate.exists():
                 result[key] = str(candidate)
         self.dump(self.result_path, result)
+
+    def record_operational_uncertainty(self, message: str) -> None:
+        path = self.work / "operational_uncertainties.json"
+        records: list[str] = []
+        if path.is_file():
+            try:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(existing, list):
+                    records = [value for value in existing if isinstance(value, str)]
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                records = []
+        if message not in records:
+            records.append(message)
+        self.dump(path, records)
 
     def run(self, stage: str, script: str, arguments: list[str | Path], reserve: int = 75) -> tuple[bool, str]:
         remaining = self.remaining()
@@ -160,6 +243,61 @@ class Pipeline:
             "scripts": scripts,
         }
 
+    def build_fingerprint(self) -> dict[str, Any]:
+        current = self.mechanical_fingerprint()
+        build_scripts = {name: current["scripts"].get(name) for name in ("build_deck.py", "migrate_deck.py", "story_model.py")}
+        return {
+            "case": current["case"], "spec": current["spec"], "requirements": current["requirements"],
+            "template": current["template"], "starting_deck": current["starting_deck"], "inputs": current["inputs"],
+            "build_scripts": build_scripts,
+            "mode": "cross_template" if self.args.template and self.args.starting_deck else "in_place" if self.args.starting_deck else "template",
+            "output_pptx": str((self.output / "presentation.pptx").resolve()),
+        }
+
+    def reusable_build(self, fingerprint: dict[str, Any]) -> dict[str, Any] | None:
+        if self.args.no_reuse:
+            return None
+        path = self.work / "build_stage_cache.json"
+        if not path.is_file():
+            return None
+        try:
+            cache = self.read(path)
+            if cache.get("stage") != "build_complete" or cache.get("fingerprint") != fingerprint:
+                return None
+            build_path = self.output / "build" / "build_report.json"
+            build = self.read(build_path)
+            paths = {"pptx": self.output / "presentation.pptx", "evidence": self.output / "build" / "evidence_map.json", "build_report": build_path}
+            if build.get("migration_mode"):
+                paths["migration_report"] = self.output / "build" / "migration_report.json"
+            if any(not item.is_file() or item.is_symlink() for item in paths.values()):
+                return None
+            hashes = {name: sha256_file(item) for name, item in paths.items()}
+            if hashes != cache.get("artifact_hashes") or build.get("status") != "success" or build.get("output_sha256") != hashes["pptx"]:
+                return None
+            evidence = self.read(paths["evidence"])
+            if evidence.get("output_deck", {}).get("sha256") != hashes["pptx"]:
+                return None
+            if "migration_report" in paths:
+                migration = self.read(paths["migration_report"])
+                if migration.get("status") != "success" or migration.get("builder", {}).get("returncode") != 0:
+                    return None
+            return {"build": build, "cache": cache, "pptx_sha256": hashes["pptx"]}
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+            return None
+
+    def store_build_cache(self, fingerprint: dict[str, Any]) -> None:
+        build_path = self.output / "build" / "build_report.json"
+        build = self.read(build_path)
+        paths = {"pptx": self.output / "presentation.pptx", "evidence": self.output / "build" / "evidence_map.json", "build_report": build_path}
+        if build.get("migration_mode"):
+            paths["migration_report"] = self.output / "build" / "migration_report.json"
+        self.dump(self.work / "build_stage_cache.json", {
+            "schema_version": "1.0", "created_utc": utc_now(), "stage": "build_complete",
+            "fingerprint": fingerprint,
+            "artifact_hashes": {name: sha256_file(path) for name, path in paths.items()},
+            "reuse_rule": "Reuse only the editable build with identical construction inputs/scripts and unchanged actual artifacts; all independent audits, source/story checks and rendering still rerun",
+        })
+
     def reusable_mechanical(self, fingerprint: dict[str, Any]) -> dict[str, Any] | None:
         if self.args.no_reuse:
             return None
@@ -173,7 +311,19 @@ class Pipeline:
             build = self.read(self.output / "build" / "build_report.json")
             audit = self.read(self.output / "build" / "audit.json")
             verification = self.read(self.output / "build" / "evidence_verification.json")
+            story = self.read(self.output / "build" / "story_validation.json")
             render = self.read(self.output / "rendered" / "render_report.json")
+            fidelity = self.read(self.output / "rendered" / "render_fidelity.json")
+            report_paths = {
+                "build": self.output / "build" / "build_report.json",
+                "audit": self.output / "build" / "audit.json",
+                "verification": self.output / "build" / "evidence_verification.json",
+                "story": self.output / "build" / "story_validation.json",
+                "render": self.output / "rendered" / "render_report.json",
+                "fidelity": self.output / "rendered" / "render_fidelity.json",
+            }
+            if {name: sha256_file(path) for name, path in report_paths.items()} != cache.get("report_hashes"):
+                return None
             paths = {
                 "pptx": self.output / "presentation.pptx",
                 "evidence": self.output / "build" / "evidence_map.json",
@@ -187,6 +337,10 @@ class Pipeline:
             if build.get("output_sha256") != hashes["pptx"] or audit.get("sha256") != hashes["pptx"]:
                 return None
             if verification.get("status") != "pass" or verification.get("success_gate", {}).get("accepted") is not True or verification.get("pptx_actual_sha256") != hashes["pptx"]:
+                return None
+            if story.get("status") != "pass" or story.get("success_gate", {}).get("accepted") is not True or story.get("pptx_sha256") != hashes["pptx"] or story.get("evidence_sha256") != hashes["evidence"]:
+                return None
+            if fidelity.get("status") not in {"pass", "review"} or fidelity.get("source", {}).get("pptx_sha256") != hashes["pptx"] or fidelity.get("source", {}).get("pdf_sha256") != hashes["pdf"] or render.get("render_fidelity", {}).get("sha256") != sha256_file(self.output / "rendered" / "render_fidelity.json"):
                 return None
             if audit.get("target_template_check", {}).get("accepted") is not True or render.get("source", {}).get("sha256") != hashes["pptx"]:
                 return None
@@ -229,18 +383,16 @@ class Pipeline:
             print(json.dumps({"status": "partial", "stage": "prepare_run", "detail": detail}, ensure_ascii=False))
             return 2
         inventory = self.work / "input_inventory.json"
-        if not inventory.is_file():
-            ok, detail = self.run("inventory_inputs", "inventory_inputs.py", ["--input-dir", self.input_dir, "--out", inventory, "--text-dir", self.work / "source_text"])
-            if not ok:
-                return self.finish("information", detail)
         if self.result_path.is_file() and self.read(self.result_path).get("status") == "success":
             message = "Existing success is retained; full rebuild was not started. Use a distinct work/output directory for a new case version."
             self.checkpoint("completed_result_preserved", "success", message)
             print(json.dumps({"status": "success", "reused_existing_success": True, "result": str(self.result_path)}, ensure_ascii=False))
             return 0
         fingerprint = self.mechanical_fingerprint()
+        self.current_fingerprint = fingerprint
         reused = self.reusable_mechanical(fingerprint)
         if reused is not None:
+            self.reuse_events.append({"stage": "mechanical_complete", "cache_hit": True, "pptx_sha256": reused["pptx_sha256"], "pdf_sha256": reused["pdf_sha256"]})
             self.checkpoint("mechanical_cache", "success", f"Reusing mechanically validated PPTX/PDF/PNGs for unchanged case, inputs, spec, template, requirements and scripts: {reused['pptx_sha256']}")
             self.append_change("Reused existing mechanically validated outputs for an unchanged content fingerprint; no rebuild, re-render or reset of existing visual observations was performed.")
             if not (self.output / "review" / "slide_reviews.json").is_file():
@@ -248,18 +400,33 @@ class Pipeline:
                 if not ok:
                     return self.finish("review_initialization", detail)
             self.checkpoint("render_and_visual_review", "review_required", "Unchanged mechanical artifacts reused; actual visual review/final contract checks remain mandatory")
-            print(json.dumps({"status": "partial", "mechanical_reuse": True, "stages_skipped": ["inventory", "build", "audit", "evidence_verification", "render"], "elapsed_seconds": round(time.monotonic() - self.started_monotonic, 3), "next": "Actual visual review and --resume-after-review are still required"}, ensure_ascii=False))
+            print(json.dumps({"status": "partial", "mechanical_reuse": True, "stages_skipped": ["inventory", "build", "audit", "evidence_verification", "story_validation", "render", "render_fidelity"], "elapsed_seconds": round(time.monotonic() - self.started_monotonic, 3), "next": "Actual visual review and --resume-after-review are still required"}, ensure_ascii=False))
             return 0
+        # A changed source file must refresh page text and hashes even if an old
+        # inventory exists. The full validated cache above remains the fast path.
+        ok, detail = self.run("inventory_inputs", "inventory_inputs.py", ["--input-dir", self.input_dir, "--out", inventory, "--text-dir", self.work / "source_text"])
+        if not ok:
+            return self.finish("information", detail)
         builder = "migrate_deck.py" if self.args.starting_deck and self.args.template else "build_deck.py"
         build_arguments: list[str | Path] = ["--spec", self.args.spec, "--output", self.output / "presentation.pptx", "--report-dir", self.output / "build"]
         if self.args.template:
             build_arguments.extend(["--template", self.args.template])
         if self.args.starting_deck:
             build_arguments.extend(["--starting-deck", self.args.starting_deck])
-        ok, detail = self.run("build", builder, build_arguments, reserve=100)
-        if not ok:
-            return self.finish("build", detail)
-        self.append_change("Editable PPTX built from the registered template/source; delivery remains partial pending independent audits.")
+        construction_fingerprint = self.build_fingerprint()
+        reused_build = self.reusable_build(construction_fingerprint)
+        if reused_build is not None:
+            self.reuse_events.append({"stage": "build", "cache_hit": True, "pptx_sha256": reused_build["pptx_sha256"]})
+            detail = f"Reused hash-validated editable build {reused_build['pptx_sha256']}; independent audits and rendering still run"
+            self.checkpoint("build_cache", "success", detail)
+        else:
+            ok, detail = self.run("build", builder, build_arguments, reserve=100)
+            if not ok:
+                return self.finish("build", detail)
+            self.store_build_cache(construction_fingerprint)
+            self.append_change("Editable PPTX built from the registered template/source; delivery remains partial pending independent audits.")
+        if reused_build is not None:
+            self.append_change("Reused only the hash-validated editable build; template, evidence, story, render and fidelity checks were rerun.")
         audit_arguments: list[str | Path] = ["--pptx", self.output / "presentation.pptx", "--evidence", self.output / "build" / "evidence_map.json", "--requirements", self.args.requirements, "--out", self.output / "build" / "audit.json"]
         if self.args.template:
             audit_arguments.extend(["--template", self.args.template])
@@ -271,14 +438,22 @@ class Pipeline:
         if not ok:
             return self.finish("evidence_verification", detail)
         self.append_change("Mechanical source verification completed; status remains partial until semantic and slide-image reviews are accepted.")
+        ok, detail = self.run("story_validation", "verify_story.py", ["--spec", self.args.spec, "--evidence", self.output / "build" / "evidence_map.json", "--pptx", self.output / "presentation.pptx", "--case", self.case, "--out", self.output / "build" / "story_validation.json"])
+        if not ok:
+            return self.finish("story_validation", detail)
+        self.append_change("Research-role dependencies, same-slide references and actual speaker-note beats were checked; this is not automatic scientific entailment.")
         ok, detail = self.run("render", "render_deck.py", ["--pptx", self.output / "presentation.pptx", "--outdir", self.output / "rendered", "--timeout", max(1, min(180, int(self.remaining() - 65)))])
         if not ok:
             return self.finish("render", detail)
+        ok, detail = self.run("render_fidelity", "render_fidelity.py", ["--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--out", self.output / "rendered" / "render_fidelity.json"], reserve=50)
+        if not ok:
+            return self.finish("render_fidelity", detail)
+        self.append_change("Actual PDF text coverage, text bounds, requested/resolved fonts and rendered text metrics were recorded; warnings still require Agent PNG dispositions.")
         ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--manifest", self.output / "review" / "slide_reviews.json", "--force"])
         if not ok:
             return self.finish("review_initialization", detail)
         self.dump(self.work / "mechanical_cache.json", {
-            "schema_version": "1.0",
+            "schema_version": "2.0",
             "created_utc": utc_now(),
             "stage": "mechanical_complete",
             "fingerprint": fingerprint,
@@ -286,6 +461,17 @@ class Pipeline:
                 "pptx": sha256_file(self.output / "presentation.pptx"),
                 "evidence": sha256_file(self.output / "build" / "evidence_map.json"),
                 "pdf": sha256_file(self.output / "rendered" / "presentation.pdf"),
+            },
+            "report_hashes": {
+                label: sha256_file(path)
+                for label, path in {
+                    "build": self.output / "build" / "build_report.json",
+                    "audit": self.output / "build" / "audit.json",
+                    "verification": self.output / "build" / "evidence_verification.json",
+                    "story": self.output / "build" / "story_validation.json",
+                    "render": self.output / "rendered" / "render_report.json",
+                    "fidelity": self.output / "rendered" / "render_fidelity.json",
+                }.items()
             },
             "reuse_rule": "Only reuse while current inputs, spec, target, requirements, all scripts and all reports/artifacts remain valid and identical; Agent visual review is never skipped."
         })
@@ -303,7 +489,20 @@ class Pipeline:
         if not ok:
             return self.finish("review_validation", detail)
         result = self.read(self.result_path)
-        original_status = result.get("status", "partial")
+        from prepare_run import INITIAL_UNCERTAINTY
+        state = self.read(self.state_path)
+        operational_messages = [INITIAL_UNCERTAINTY]
+        if isinstance(state.get("operational_uncertainties"), list):
+            operational_messages.extend(value for value in state["operational_uncertainties"] if isinstance(value, str))
+        log_path = self.work / "operational_uncertainties.json"
+        if log_path.is_file():
+            try:
+                logged = json.loads(log_path.read_text(encoding="utf-8"))
+                if isinstance(logged, list):
+                    operational_messages.extend(value for value in logged if isinstance(value, str))
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                pass
+        removed_operational = clear_operational_uncertainties(result, operational_messages)
         result["status"] = "success"
         artifacts = result.setdefault("artifacts", {})
         if isinstance(artifacts, dict):
@@ -312,7 +511,9 @@ class Pipeline:
                 artifacts["evidence_verification"] = str(self.output / "build" / "evidence_verification.json")
         if isinstance(result.get("changes"), list):
             from prepare_run import add_runtime_message
-            add_runtime_message(result, "changes", "Final success candidate submitted to contract, target-template, evidence, render and visual-review gates.", self.contract_schema, self.factory)
+            if removed_operational:
+                add_runtime_message(result, "changes", f"Removed {removed_operational} recorded initialization/resolved-controller message(s) from current uncertainties after all other gates passed; scientific limitations were retained verbatim.", self.contract_schema, self.factory)
+            add_runtime_message(result, "changes", "Final success candidate submitted to contract, target-template, evidence, story, render-fidelity and visual-review gates.", self.contract_schema, self.factory)
         self.dump(self.result_path, result)
         ok, detail = self.run("final_validation", "check_result.py", ["--case", self.case, "--result", self.result_path, "--output-dir", self.output, "--out", self.output / "result_validation.json"], reserve=0)
         if not ok:

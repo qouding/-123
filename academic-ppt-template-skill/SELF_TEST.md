@@ -1,61 +1,86 @@
-# 合成回归与多页验证记录
+# 合成回归、多页迁移与真实看图记录
+
+本文件只记录本地合成接口的实际执行结果。它们不构成组织方案例、真实科研结论、基础 Agent 对照或正式评分。测试生成的 PPTX/PDF/PNG、运行报告和 attestation 均不放入 Skill 文本包。
 
 ## 1. 基础套件：42/42 通过
 
-2026-12-14 UTC 在隔离临时目录执行当前 `tests/smoke_test.py`。实际 `/tmp/ppt-v4-base-table-verbatim/self_test_report.json` 记录 `status=passed`、`check_count=42`、`passed_checks=42`、`error=null`，起止时间为 `2026-12-14T11:48:03.053449+00:00` 至 `2026-12-14T11:48:18.230757+00:00`，Python 3.12.4。报告和运行生成的二进制产物均未混入提交包。
+最终执行 `tests/smoke_test.py` 的实际报告为 `status=passed`、`check_count=42`、`passed_checks=42`、`error=null`，起止时间为 `2026-12-20T07:26:57.644684+00:00` 至 `2026-12-20T07:27:32.846095+00:00`，Python 3.12.4。
 
-覆盖模板/起始稿识别、A→B 重建、源对象与目标身份核验、证据和引文、原生图表逐点和表格逐行来源、错误实际值及漏行拒绝、计算值推导说明、真实 PDF/PNG 导出、pending 拒绝、合同类型、恢复和最终成功门禁。负向测试的通过是正确拒绝违规结果；42 项并不包括下节全文机械与真实正向回路，更不是官方科学案例或基础 Agent 对照。逐项名称见 [`references/selftest-schema.md`](references/selftest-schema.md)。
-
-复跑依赖本机实际的 LibreOffice、Poppler 和 Python 包。`reportlab` 仅用于测试现场生成合成源 PDF，不代替读取正式案例。重新运行后必须读取新报告，不得沿用本文计数代替执行。
+覆盖输入/模板清点、真实目标继承、起始稿重排、A→B 重建、证据与引文、原生图表逐点/表格逐行核对、计算值推导、PDF/PNG、partial-first、合同类型、故障恢复和最终成功门禁。返回非零的负向检查表示系统正确拒绝违规结果，不等于一次成功交付。逐项名称见 [`references/selftest-schema.md`](references/selftest-schema.md)。
 
 ```bash
 python -m pip install -r requirements.txt
-PYTHONDONTWRITEBYTECODE=1 python tests/smoke_test.py --work-dir /tmp/academic-ppt-skill-smoke
+PYTHONDONTWRITEBYTECODE=1 python -B tests/smoke_test.py \
+  --work-dir /tmp/academic-ppt-skill-smoke
 ```
 
-## 2. 8 页跨模板科研式压力案例
+`reportlab` 仅用于测试现场生成合成源 PDF。复跑后必须读取新报告，不得沿用本文计数代替执行。
 
-`tests/realistic_case_test.py` 生成完全标注为 synthetic 的 8 页源 PPTX A、不同母版/布局名目标模板 B、8 页可抽取文本的源 PDF、两张位图、原生图表和原生表格。页面涵盖问题/方法、图、表、计算、限制和结论，固定 320 秒总时长并要求每页备注。它不是公开或隐藏的组织方案例，不含真实科研结论。
+## 2. 主线、PDF 保真与恢复套件：43/43 通过
 
-`prepare` 会渲染源 A、检查真实 PDF 分页引文，并在所有源对象 `source_review.status=pending` 时停止。Agent 必须先打开 `source_A_render/contact_sheet.png` 以及必要的详细源图，检查每个实际对象迁移决策，才能将该轮的 source review 标为 reviewed。
+`tests/story_render_recovery_test.py` 的最终报告为 `status=passed_mechanical_and_negative_diagnostics_pending_agent_visual_review`、`check_count=43`、`passed_checks=43`、`error=null`，起止时间为 `2026-12-20T07:25:21.879684+00:00` 至 `2026-12-20T07:26:49.044122+00:00`。报告中的 `output_dir` 和 `pipeline_work_dir` 指向该次独立机械输出，避免覆盖此前已经终审的成功结果。
 
-随后 `run` 用**同一绝对 900 秒 deadline 和相同命令对象**执行两次完整控制器。最新实际报告为 `/tmp/ppt-v4-realistic-verified.4cYdyg/realistic_case_report.json`：
+主案例为 5 页、70 秒、10 个 speaker beats 的合成学术型接口，含原生图表和表格。检查覆盖：
 
-- 运行时间：`2026-12-14T11:48:53.258313+00:00` 至 `11:49:00.727304+00:00`；
-- 首次全量机械运行：`7.061 s`；第二次原样机械复用：`0.383 s`；
-- 第二次记录 `mechanical_reuse=true`，跳过 inventory/build/audit/evidence_verification/render；
-- 当前 PPTX、PDF、evidence map、review manifest 和机械缓存的 SHA-256 在复跑前后均不变；两种载体与 PNG 均为 8 页；
-- 证据报告核验 3 个实际原生图表数值点和 3 个表格数据行。
+- 五种研究角色、结论到关键结果的依赖、页内 claim/visual 引用、beat 时长与实际 PPTX 备注；
+- 缺限制角色、结论依赖丢失、跨页视觉引用、beat 时长不一致及真实案例缺 story 的拒绝；
+- 当前 PDF 的正文/表格文本覆盖、越界词框、`zoom=1.0` 的 PDF-point 字号、请求/解析字体和实际 PDF base fonts；
+- 原生表格/图表小字号诊断、按裁切像素和显示英寸计算的有效 DPI，以及小尺寸高 DPI logo 不被固定像素阈值误拒；
+- 渲染器故障的诚实 partial、旧 PDF 失效、只复用 editable build 后重跑独立审计/主线/渲染/保真、输入变化后的清单刷新；
+- 不存在字体的实际 fontconfig/PDF fallback、旧 PDF 缺新正文时的 `render_text_not_found` disposition 通道；
+- 渲染文字颜色与所在位置背景几乎相同时的 `render_text_color_matches_background` 提示，以及正常深色表头白字不被误报；
+- 封面显式 `title_color` 写入重开后的 PPTX、`height_in` 压缩单行原生表格；
+- 表格直接值与实际单元格或自身引文不符时给出精确错误码，不再退化为 `internal_verification_error`；
+- 操作性初始化/故障消息与科学限制的分离清理，以及控制器不虚构 `request_count`。
 
-这些耗时只测本次本机机械命令，**不包含**论文阅读、规格撰写、Agent 视觉复核或模型请求；不能据此声称其它任务的加速比例或控制力。输出和记录明确标记 `baseline_agent_comparison=not_performed`、`official_score=null`。
-
-首次素材中的 y 轴名称被素材生成器裁掉了首字母。Agent 在实际阅图时发现并修正该图，重新准备输入、重新构建和复核；没有把它误判为通过，也没有把旧视觉记录套到修改后的像素上。这是测试中发现真实问题的证据，不在前面计数中伪造一次“自动视觉检查通过”。
-
-## 3. 真实 Agent 复核后的最终成功
-
-两轮机械测试后，Agent 打开当前 8 页成品联系表，逐页检查主体、边界、图注、目标模板外观和限制语。此前已实际打开过的高风险页 PNG 仅有在当前 PNG SHA-256 完全相同时才复用对应观察；修改过的位图页曾在修正后重新打开完整分辨率图。最后一轮 8 个 PNG 均与该已实际查看版本一致，清单明确记录同像素依据并重新绑定本轮 PPTX/PDF。
-
-最终 `output/review/review_validation.json` 为 `pass`、`reviewed_png_count=8`、`expected_png_count=8`、0 errors；`output/result_validation.json` 在 `2026-12-14T11:50:16.110490+00:00` 为 **`status=valid`、0 errors、0 warnings**，result 才保留 success。这些是合成接口的正确执行结果，不报告为官方 outcome。
-
-复跑流程：
+故障只注入运行目录中的脚本副本，包内文件未被修改。自动测试结束时视觉清单仍刻意保持 pending；脚本没有、也不能代替 Agent 看图。
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python tests/realistic_case_test.py prepare \
-  --work-dir /tmp/academic-ppt-skill-realistic
-# 实际打开新源 PNG，逐对象记录 source_review 后才执行：
-PYTHONDONTWRITEBYTECODE=1 python tests/realistic_case_test.py run \
-  --work-dir /tmp/academic-ppt-skill-realistic
-# 查看新 output/rendered/contact_sheet.png 和必要的详细 PNG，
-# 填写该版本逐页真实 observations/检查/issues 及原合同字段。
-# 保持原完整 run_pipeline 参数及 deadline，追加 --resume-after-review 后终审。
+PYTHONDONTWRITEBYTECODE=1 python -B tests/story_render_recovery_test.py \
+  --work-dir /tmp/academic-ppt-story-render-test
 ```
 
-不要复制上述临时目录中的复核 attestation、绝对路径或旧时间戳；每次修改输入、规格、模板或脚本后，重新执行机械流程并复核新版本。
+## 3. 8 页跨模板科研式压力案例
 
-## 4. 已知历史官方结果与未覆盖范围
+`tests/realistic_case_test.py` 生成明确标注 synthetic 的 8 页源 PPTX A、不同母版/布局名的目标模板 B、8 页可抽取文本的源 PDF、两张位图、原生折线图和原生表格。最终规格含五类研究角色、16 个 speaker beats、3 个图表数据点、3 个表格数据行和固定 320 秒总时长；第三条限制及全部关键结果均绑定实际来源，不依赖隐含视觉推断。
 
-同一账号此前两次正式提交的最终状态均为 `partial`：attempt 160072 为 69，attempt 161065 为 70。更细的分项执行日志没有向该账号开放，因此不能宣称已定位唯一扣分原因，也不能用上述合成结果预测下一次的成绩或保证三次重复运行全部成功。
+`prepare` 会渲染源 A、验证 PDF 分页引文，并在源对象 `source_review.status=pending` 时停止。Agent 实际打开全部源 PNG，检查文本、原生图表/表格和两张位图的处置后才登记 reviewed；源页修改后重新打开受影响页面。逐页观察、源 PNG 哈希和已审规格哈希另存于验证目录，未作为脚本自动批准。
 
-尚未覆盖组织方三个固定案例的科学正确性和使用增益；真实论文复杂语义、中文与扫描源的完整工作流、任意商业字体/母版、PowerPoint 与 LibreOffice 的动画/SmartArt/OLE/专有公式完全一致性，以及全部科学数据格式也未得到证明。合成超长文本和有限表格不能代表全部真实科研写作质量。
+最新当前代码的独立 output/work 复跑结果：
 
-对上述情况没有完成当前案例所需的阅读、构建、导出、语义或视觉核验时，保持 `partial` 并写明具体缺口。完整成功门槛见 [`references/result-json.md`](references/result-json.md)，请求/时间预算与同指纹复用见 [`references/artifact-budget.md`](references/artifact-budget.md)。
+| 项目 | 实测结果 |
+|---|---|
+| 首次完整机械流程 | 22.173 s（控制器 stdout 的 `elapsed_seconds`） |
+| 同指纹完整机械复用 | 2.497 s |
+| 完整复用跳过阶段 | inventory、build、audit、evidence_verification、story_validation、render、render_fidelity |
+| 页面数量 | PPTX 8、PDF 8、PNG 8 |
+| 缓存身份 | case/spec/requirements/全部输入/全部运行脚本及当前产物与报告哈希一致 |
+| 遥测边界 | `request_count=null`；baseline Agent 对照未执行 |
+
+上述耗时测于新增可选 `title_color`/`height_in` 字段之前；该案例未使用这两个字段，构建路径不受影响，但未在新增字段后重新计时。耗时只包含本机机械命令，不包含论文阅读、规格撰写、Agent 视觉复核或模型请求。不能用两次耗时推导通用加速比例、正式 900 秒预算内的必然完成或相对基础 Agent 的增益。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python -B tests/realistic_case_test.py prepare \
+  --work-dir /tmp/academic-ppt-skill-realistic
+# Agent 实际查看新源 PNG，逐对象填写 source_review 后才执行：
+PYTHONDONTWRITEBYTECODE=1 python -B tests/realistic_case_test.py run \
+  --work-dir /tmp/academic-ppt-skill-realistic
+```
+
+## 4. 真实 Agent 复核与最终合同正向回路
+
+8 页成品的每张当前 PNG 均由 Agent 实际打开检查，重点精读流程图、原生图表、原生表格、散点图、计算和限制页。观察确认正文未裁切、源位图保留完整标注、B 模板样式实际应用、图表/表格文本可读。第 4、5 页 PDF 未连续提取的正文经逐字看图确认属于阅读顺序诊断；Calibri 在当前环境解析为 Carlito，未见缺字或替换导致的溢出。所有当前 warning 都有具体 disposition，没有以缓存命中代替视觉复核。
+
+独立 output/work 重建后，8 张新 PNG 与已实际查看的 PNG 逐张 SHA-256 完全一致，复核清单才重绑定相同观察到新 PPTX/PDF；该关系及上一份已审清单哈希写入 `same_pixel_observation_reuse`。任何像素不同都会拒绝复用。最终 `review_validation.status=pass`、`reviewed_png_count=8`、`expected_png_count=8`，`result_validation.status=valid`、`errors=[]`、`warnings=[]`，`result.json` 才保留 success。
+
+5 页恢复案例采用相同的实际看图和同像素绑定规则，最终 5/5 页 review pass，`result_validation.status=valid`、`errors=[]`、`warnings=[]`。两个最终结果的当前 `uncertainties` 均为 `[]`：初始化占位和已经恢复的注入故障被清除，故障历史仍留在 `changes`。另用字符串和对象两种合同消息形状验证科学限制不会被该清理逻辑删除。
+
+这些正向结果只说明合成接口的机械门禁与当次真实复核闭合，不是官方 outcome。复跑时必须重新填写当前版本的观察和合同字段，不能复制旧 attestation、绝对路径或时间戳；新版本使用独立 output/work 目录，保持同一绝对 deadline，并在看图后追加 `--resume-after-review`。
+
+## 5. 未覆盖范围与能力边界
+
+尚未验证组织方固定案例的科学正确性、使用增益或正式得分，也没有当前 Harness 的 baseline-Agent 对照。真实论文的复杂语义、中文与扫描源的完整流程、任意商业字体/母版和全部科学数据格式未由这些合成测试证明。
+
+跨模板实现是在 B 的真实母版/布局上按规格重建，不是完整的源对象迁移器。SmartArt、OLE、组合对象变换、专有公式、动画、嵌入应用状态及复杂对象等价仍需显式解决；源图片的 crop、effects、rotation、遮罩和组合关系不因导出原始 blob 而自动继承。无法形成所需可编辑等价物时必须保持 `partial`，并指出源页 shape id 和缺失能力。
+
+自动边界/容量估计、文本覆盖、原生字号和有效 DPI 都是诊断，不替代逐页看图；文本匹配不证明科学蕴含，主线结构不证明科学正确，哈希一致也不证明 Agent 已经阅图。材料、软件、来源或复核不完整时，保留真实产物和 `partial`，不写成功。完整门槛见 [`references/result-json.md`](references/result-json.md)，复用和恢复见 [`references/render-and-recovery.md`](references/render-and-recovery.md)。

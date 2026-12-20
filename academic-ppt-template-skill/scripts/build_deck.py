@@ -26,6 +26,8 @@ try:
 except ImportError as exc:
     raise SystemExit("python-pptx is required: python -m pip install -r requirements.txt") from exc
 
+from story_model import beat_schema_errors, compile_speaker_notes, effective_slide_duration, slide_key
+
 
 TITLE_TYPES = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE, PP_PLACEHOLDER.VERTICAL_TITLE}
 BODY_TYPES = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.VERTICAL_BODY, PP_PLACEHOLDER.VERTICAL_OBJECT}
@@ -293,6 +295,16 @@ def set_plain_text(shape: Any, text: str, font_pt: float | None = None, bold: bo
             run.font.bold = bold
 
 
+def set_text_color(shape: Any, color: str) -> None:
+    """Project layout extension: set an explicit RGB color on every existing run."""
+    rgb = RGBColor.from_string(str(color).lstrip("#"))
+    if not getattr(shape, "has_text_frame", False):
+        return
+    for paragraph in shape.text_frame.paragraphs:
+        for run in paragraph.runs:
+            run.font.color.rgb = rgb
+
+
 def add_textbox(slide: Any, left: int, top: int, width: int, height: int, text: str, font_pt: float, bold: bool = False) -> Any:
     shape = slide.shapes.add_textbox(left, top, width, height)
     shape.text_frame.margin_left = Inches(0.04)
@@ -423,7 +435,7 @@ def add_native_chart(slide: Any, item: dict[str, Any], box: tuple[int, int, int,
         chart.legend.position = XL_LEGEND_POSITION.BOTTOM
         chart.legend.include_in_layout = False
     try:
-        chart.font.size = Pt(float(item.get("font_pt", 11)))
+        chart.font.size = Pt(float(item.get("font_pt", 12)))
     except Exception:
         pass
     return frame, {"kind": "chart", "chart_type": chart_type_name, "categories": categories, "series": series}
@@ -510,11 +522,41 @@ def main() -> int:
     has_source_mapping = False
     report_dir = args.report_dir.resolve()
     spec_dir = spec_path.parent
+    page_keys = [slide_key(page, position) for position, page in enumerate(spec["slides"], start=1) if isinstance(page, dict)]
+    known_page_keys = set(page_keys)
+    duplicate_page_keys = sorted(key for key, count in Counter(page_keys).items() if key and count > 1)
+    if duplicate_page_keys:
+        errors.append(f"Slide ids must be non-empty and unique: {duplicate_page_keys}")
+    slide_titles = {
+        slide_key(page, position): str(page.get("title", ""))
+        for position, page in enumerate(spec["slides"], start=1)
+        if isinstance(page, dict)
+    }
 
     for position, page in enumerate(spec["slides"], start=1):
         if not isinstance(page, dict):
             errors.append(f"Spec slide {position} is not an object")
             continue
+        page_key = slide_key(page, position)
+        if "id" in page and (not isinstance(page.get("id"), str) or not page.get("id", "").strip()):
+            errors.append(f"Slide {position}: id must be a non-empty string when supplied")
+        for beat_error in beat_schema_errors(page):
+            errors.append(f"Slide {position} ({page_key}): {beat_error}")
+        declared_visual_ids = [item.get("id") for kind in ("figures", "tables", "charts") for item in (page.get(kind, []) or []) if isinstance(item, dict) and item.get("id") is not None]
+        if any(not isinstance(value, str) or not value.strip() for value in declared_visual_ids):
+            errors.append(f"Slide {position}: visual id values must be non-empty strings")
+        visual_keys = {value.strip() for value in declared_visual_ids if isinstance(value, str)}
+        if len(visual_keys) != len(declared_visual_ids):
+            errors.append(f"Slide {position}: visual ids must be unique within the slide")
+        for beat in page.get("notes_beats", []) or []:
+            if not isinstance(beat, dict):
+                continue
+            unknown_visuals = sorted({value for value in beat.get("visual_ids", []) if isinstance(value, str)} - visual_keys) if isinstance(beat.get("visual_ids", []), list) else []
+            if unknown_visuals:
+                errors.append(f"Slide {position}: beat {beat.get('beat_id')} references visuals absent from this slide: {unknown_visuals}")
+            transition = beat.get("transition_to")
+            if isinstance(transition, str) and transition.strip() and transition.strip() not in known_page_keys:
+                errors.append(f"Slide {position}: beat {beat.get('beat_id')} has dangling transition_to={transition!r}")
         action = page.get("action", "edit" if page.get("source_slide") is not None else "append")
         source_number = page.get("source_slide")
         if source_number is not None and args.template:
@@ -570,12 +612,16 @@ def main() -> int:
                 substitutions.append({"slide": position, "requested": "title placeholder", "used": "editable textbox"})
             else:
                 set_plain_text(title, title_text, page.get("title_font_pt"))
+            if page.get("title_color"):
+                set_text_color(title, str(page["title_color"]))
             set_alt_text(title, title_text)
         subtitle_text = str(page.get("subtitle", ""))
         if subtitle_text:
             subtitle = find_placeholder(slide, {PP_PLACEHOLDER.SUBTITLE})
             if subtitle is not None:
                 set_plain_text(subtitle, subtitle_text, page.get("subtitle_font_pt"))
+                if page.get("subtitle_color"):
+                    set_text_color(subtitle, str(page["subtitle_color"]))
             else:
                 top = title.top + title.height + Inches(0.05) if title is not None else Inches(1.0)
                 add_textbox(slide, Inches(0.65), top, prs.slide_width - Inches(1.3), Inches(0.5), subtitle_text, float(page.get("subtitle_font_pt", 18)))
@@ -656,6 +702,7 @@ def main() -> int:
                 caption_height = Inches(0.38) if caption else 0
                 kind = figure.get("kind", "figure")
                 figure_record = {
+                    "id": figure.get("id"),
                     "kind": kind,
                     "caption": caption,
                     "source": figure.get("source"),
@@ -663,8 +710,19 @@ def main() -> int:
                     "native_visual_review": figure.get("native_visual_review"),
                     "data_points": figure.get("data_points", []),
                 }
+                requested_height = figure.get("height_in")
                 try:
                     visual_box = (cell_left, cell_top, cell_width, max(Inches(0.35), cell_height - caption_height))
+                    if requested_height is not None:
+                        requested = float(requested_height)
+                        if not math.isfinite(requested) or requested <= 0:
+                            raise ValueError("height_in must be a finite positive number")
+                        height = min(visual_box[3], Inches(requested))
+                        alignment = str(figure.get("vertical_align", "center"))
+                        if alignment not in {"top", "center"}:
+                            raise ValueError("vertical_align must be top or center")
+                        top = cell_top if alignment == "top" else cell_top + (visual_box[3] - height) // 2
+                        visual_box = (cell_left, top, cell_width, height)
                     if kind == "table":
                         visual_shape, visual_data = add_native_table(slide, figure, visual_box)
                         figure_record.update(visual_data)
@@ -690,7 +748,10 @@ def main() -> int:
                         raise ValueError(f"Unsupported visual kind {kind!r}")
                     figure_record.update({"shape_id": visual_shape.shape_id, "status": "inserted"})
                     if caption:
-                        caption_shape = add_textbox(slide, cell_left, cell_top + cell_height - caption_height, cell_width, caption_height, caption, float(figure.get("caption_font_pt", 11)))
+                        caption_top = cell_top + cell_height - caption_height
+                        if requested_height is not None:
+                            caption_top = visual_box[1] + visual_box[3] + Inches(0.03)
+                        caption_shape = add_textbox(slide, cell_left, caption_top, cell_width, caption_height, caption, float(figure.get("caption_font_pt", 11)))
                         caption_shape.name = f"FigureCaption-{position:02d}-{figure_index + 1:02d}"
                         caption_shape.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
                 except Exception as exc:
@@ -698,24 +759,18 @@ def main() -> int:
                     errors.append(f"Slide {position} figure {figure_index + 1}: {exc}")
                 figure_records.append(figure_record)
 
-        notes = str(page.get("notes", ""))
-        duration = page.get("duration_sec")
+        raw_notes = page.get("notes", "")
+        if not isinstance(raw_notes, str):
+            errors.append(f"Slide {position}: notes must be a string")
+            notes = ""
+        else:
+            notes = raw_notes
         evidence = page.get("evidence", []) or []
         uncertainties = page.get("uncertainties", []) or []
-        note_sections = []
-        if duration is not None:
-            note_sections.append(f"Planned duration: {duration} seconds")
-        if notes:
-            note_sections.append(notes)
-        if previous_notes and page.get("preserve_source_notes", True):
-            note_sections.append("Original source-deck notes (retained for review):\n" + previous_notes)
-        if evidence:
-            note_sections.append("Evidence: " + "; ".join(str(item.get("claim_id", "unlabelled")) for item in evidence))
-        if uncertainties:
-            note_sections.append("Uncertainty: " + " | ".join(str(item) for item in uncertainties))
+        compiled_notes, duration = compile_speaker_notes(page, slide_titles, previous_notes)
         try:
-            if note_sections:
-                set_notes(slide, "\n\n".join(note_sections))
+            if compiled_notes:
+                set_notes(slide, compiled_notes)
             elif source_number is not None and previous_notes and not page.get("preserve_source_notes", True):
                 set_notes(slide, "")
         except Exception as exc:
@@ -724,19 +779,29 @@ def main() -> int:
         if bullets and not evidence:
             warnings.append(f"Slide {position}: bullets present but no evidence entries; verify whether claims are navigational only")
         claim_ids = {claim_id for item in bullets for claim_id in item.get("claim_ids", [])}
-        evidence_ids = {str(item.get("claim_id")) for item in evidence}
+        for beat in page.get("notes_beats", []) or []:
+            if isinstance(beat, dict) and isinstance(beat.get("claim_ids"), list):
+                claim_ids.update(value for value in beat["claim_ids"] if isinstance(value, str))
+        takeaway_claim_ids = takeaway.get("claim_ids", []) if isinstance(takeaway, dict) else []
+        if not isinstance(takeaway_claim_ids, list) or any(not isinstance(value, str) or not value.strip() for value in takeaway_claim_ids):
+            errors.append(f"Slide {position}: takeaway claim_ids must be an array of non-empty strings")
+            takeaway_claim_ids = []
+        claim_ids.update(takeaway_claim_ids)
+        evidence_ids = {str(item.get("claim_id")) for item in evidence if isinstance(item, dict)}
         missing_evidence = sorted(claim_ids - evidence_ids)
         if missing_evidence:
             errors.append(f"Slide {position}: claim IDs without evidence: {missing_evidence}")
         desired_slide_ids.append(slide.slide_id)
         evidence_slides.append(
             {
+                "id": page_key,
                 "position_at_build": position,
                 "slide_id": slide.slide_id,
                 "source_slide": source_number,
                 "title": title_text or slide_title(slide),
                 "layout": layout_identity(prs, layout),
                 "takeaway": takeaway_text or None,
+                "takeaway_claim_ids": takeaway_claim_ids,
                 "bullets": bullets,
                 "mapped_existing_text": page.get("mapped_existing_text", []),
                 "figures": figure_records,
@@ -744,6 +809,9 @@ def main() -> int:
                 "uncertainties": uncertainties,
                 "duration_sec": duration,
                 "notes": notes,
+                "notes_beats": page.get("notes_beats", []),
+                "notes_compilation": "academic-beats-v1" if page.get("notes_beats") else "legacy-notes-v1",
+                "actual_notes_sha256": hashlib.sha256(get_notes(slide).encode("utf-8")).hexdigest(),
             }
         )
 
@@ -820,6 +888,7 @@ def main() -> int:
         "target_template": {"path": str(base_path), "sha256": sha256_file(base_path), "role": "starting_deck_provides_target_template" if args.starting_deck and not args.template else "target_template"},
         "output_deck": {"path": str(output_path), "sha256": sha256_file(output_path)},
         "slide_count": actual,
+        "story": spec.get("story"),
         "slides": evidence_slides,
         "uncertainties": spec.get("uncertainties", []),
         "generated_utc": utc_now(),

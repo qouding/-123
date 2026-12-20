@@ -12,7 +12,10 @@
     "evidence_map": null,
     "audit": null,
     "evidence_verification": null,
+    "story_validation": null,
     "render_report": null,
+    "render_fidelity": null,
+    "run_metrics": null,
     "visual_review_manifest": null,
     "visual_review_validation": null
   },

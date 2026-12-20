@@ -1,6 +1,6 @@
 # 页级证据、Agent 语义复核与视觉来源规范
 
-`build_deck.py` 仅把 Agent 提供的证据写进 `build/evidence_map.json`。`verify_evidence.py` 再做来源、PPTX 与图像关联的机械检查，但它不能理解科研含义。最终成功还要求 `review_slides.py` 的真实逐页 PNG 复核，三类记录不可互相替代。
+`build_deck.py` 仅把 Agent 提供的证据写进 `build/evidence_map.json`。`verify_evidence.py` 再做来源、PPTX 与图像关联的机械检查，但它不能理解科研含义。主线/讲稿由 `verify_story.py` 检查，当前 PDF 诊断由 `render_fidelity.py` 生成，最终成功还要求 `review_slides.py` 的真实逐页 PNG 复核；这些记录不可互相替代。新增字段和顺序见 **[`story-and-fidelity.md`](story-and-fidelity.md)**。
 
 ## 1. 每条 claim 都必须由 Agent 对照原始来源
 
@@ -28,7 +28,7 @@
 上述值来自合成回归材料，只用于说明字段形状，不能用于正式案例。正式记录的约束：
 
 - `claim_id` 非空，且在当前页只出现一次。当前实现不接受同页多个 evidence 共用 claim_id；因此一个复合句应拆成原子 claims，不能复制 ID 掩盖多来源问题。若一个主张必须同时依赖多条无法合并的来源，而现有单项结构无法准确表达，保留具体限制并返回 `partial`。
-- `claim` 的 Unicode NFKC/空白归一化文本必须出现在同一输出页的文本或备注中；仅出现在另一页不算。 bullets 的 `claim_ids` 与本页 evidence IDs 必须双向对应。
+- `claim` 的 Unicode NFKC/空白归一化文本必须出现在同一输出页的文本或备注中；仅出现在另一页不算。每条 evidence 至少被本页 bullet、含 `claim_ids` 的结构化 takeaway 或 speaker beat 引用，所引用的 ID 又必须在本页 evidence 中存在。
 - `source_file` 是输入目录内唯一相对路径或唯一 basename，不接受绝对路径、`..` 或歧义 basename。`page` 是从 1 开始的正整数；PDF 页不能超过 `pdfinfo` 的实际页数。
 - `source_sha256` 建议显式记录，必须是来源文件的 **实际 64 位十六进制 SHA-256**。提供 `--inventory` 时，来源还必须在清单中，且清单哈希与实际文件一致。
 - `quote` 是该来源页可抽取文本经 NFKC 和空白归一化后包含的短原文，不是概括、拼接或“意思相近”的句子。非 PDF 来源以文本读取方式核验，仍需正整数 `page` 作为稳定记录位置。
@@ -184,4 +184,4 @@ python "$SKILL_DIR/scripts/verify_evidence.py" \
 
 成功所需证据报告是 `status="pass"` 且 `success_gate.accepted=true`，并绑定当前 PPTX 的 `pptx_actual_sha256`。`status="review"` 可退出 0，但不满足成功。
 
-随后 `review_slides.py init` 只生成 pending 清单。Agent 必须实际打开每张输出 PNG，填写每页 `status/reviewer/reviewed_utc`、六项布尔检查、具体 observations、issues 和 release recommendation，并处置每条当前 audit/render warning。脚本只验证记录和哈希，不会“看图”。只有 `review/review_validation.json` 为 `pass` 且 accepted 才可进入成功；`pending`、失败检查未降级、残留限制或未完成 warning disposition 均保持 `partial`。完整字段见 `result-json.md`。
+证据通过后还须取得当前哈希的 `story_validation.status=pass`、真实 PDF/PNG 和可用的 `render_fidelity.text_coverage`，再执行 `review_slides.py init` 生成 pending 清单。Agent 必须实际打开每张输出 PNG，填写每页 `status/reviewer/reviewed_utc`、六项布尔检查、具体 observations、issues 和 release recommendation，并处置每条当前 audit/render warning（包括已合并的保真诊断）。脚本只验证记录和哈希，不会“看图”。只有 `review/review_validation.json` 为 `pass` 且 accepted 才可进入成功；`pending`、失败检查未降级、残留限制或未完成 warning disposition 均保持 `partial`。完整字段见 `result-json.md`。

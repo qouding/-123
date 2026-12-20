@@ -370,11 +370,11 @@ SOURCE_TITLES = [
 
 BODY_QUOTES: dict[int, list[str]] = {
     2: PDF_PAGES[1]["lines"][:3],
-    3: [PDF_PAGES[2]["lines"][0]],
-    4: [PDF_PAGES[3]["lines"][2]],
-    5: [PDF_PAGES[4]["lines"][2]],
+    3: PDF_PAGES[2]["lines"][:2],
+    4: PDF_PAGES[3]["lines"][:4],
+    5: PDF_PAGES[4]["lines"][:3],
     6: PDF_PAGES[5]["lines"][:2],
-    7: PDF_PAGES[6]["lines"][:2],
+    7: PDF_PAGES[6]["lines"][:3],
     8: [PDF_PAGES[7]["lines"][0]],
 }
 
@@ -572,6 +572,89 @@ def table_data_row(row_index: int) -> dict[str, Any]:
     }
 
 
+def attach_story(slides: list[dict[str, Any]]) -> dict[str, Any]:
+    """Create an explicit synthetic narrative, not a generic scientific approval."""
+
+    keys = ["scope", "question", "workflow", "results-chart", "results-table", "analysis", "limitations", "conclusion"]
+    texts = {
+        "scope": [
+            "Frame this as an eight-page synthetic migration exercise; no empirical finding or benchmark comparison is being presented.",
+            "Preview the question, method, results and limitations before stating the fixture-bounded conclusion.",
+        ],
+        "question": [
+            "Ask whether DrawnQ changes the synthetic score across C0, C1 and C2; do not imply external observations.",
+            "Define the frozen two-stage transform before showing its workflow, establishing what the later values represent.",
+        ],
+        "workflow": [
+            "Walk through normalization followed by the scoring rule, keeping the diagram identified as an illustrative drawing.",
+            "Clarify that the dataset is generated rather than externally observed, then move to the three source-supported results.",
+        ],
+        "results-chart": [
+            "Read C0, C1 and C2 as 40.0, 41.2 and 42.0 units; each point has a separate source quote.",
+            "Compare the endpoints as a 2.0-unit increase within this fixture; do not describe statistical significance.",
+        ],
+        "results-table": [
+            "Use the table to reconcile each condition with its value and n=8; distinguish row evidence from chart-point evidence.",
+            "Move from displayed values to explicit endpoint arithmetic, keeping table and chart as two editable views of the same fixture.",
+        ],
+        "analysis": [
+            "Show 42.0 minus 40.0 equals 2.0 units, then 2.0 divided by 40.0 times 100 equals 5.0 percent; label both as computed transformations.",
+            "State that these calculations transform only the displayed endpoints, then introduce limitations before interpreting the difference.",
+        ],
+        "limitations": [
+            "Limit interpretation: three aggregate synthetic conditions establish neither significance nor causality.",
+            "Add the absent confidence interval and inferential test, plus unevaluated external validity, before bounding the conclusion.",
+        ],
+        "conclusion": [
+            "Conclude only that C2 is 2.0 units above C0 within this synthetic fixture.",
+            "Close by delimiting reuse to mechanics and retaining source, semantic and final image review as separate checks.",
+        ],
+    }
+    claim_plan = {
+        "question": ([0, 1], [2]), "workflow": ([0], [1]), "results-chart": ([0, 1, 2], [3]),
+        "results-table": ([0, 1, 2], [0, 1, 2]), "analysis": ([0, 1], [2]),
+        "limitations": ([0], [1, 2]), "conclusion": ([0], [1, 2]),
+    }
+    visual_plan = {"workflow": ("figures", "workflow-visual"), "results-chart": ("charts", "results-chart-visual"), "results-table": ("tables", "results-table-visual")}
+    for index, (key, page) in enumerate(zip(keys, slides)):
+        page["id"] = key
+        if key in visual_plan:
+            collection, visual_id = visual_plan[key]
+            page[collection][0]["id"] = visual_id
+        first_duration = int(page["duration_sec"] * 0.4)
+        durations = [first_duration, page["duration_sec"] - first_duration]
+        claim_indices = claim_plan.get(key, ([], []))
+        claims = [[item["claim_id"] for item in page["evidence"]] for _ in range(2)]
+        selected = [[claims[0][position] for position in indices if position < len(claims[0])] for indices in claim_indices]
+        visual_ids = [visual_plan[key][1]] if key in visual_plan else []
+        page["notes_beats"] = []
+        for beat_index in range(2):
+            beat = {
+                "beat_id": f"{key}-{'frame' if beat_index == 0 else 'link'}",
+                "text": texts[key][beat_index],
+                "duration_sec": durations[beat_index],
+                "claim_ids": selected[beat_index],
+                "visual_ids": visual_ids,
+            }
+            if beat_index == 1 and index + 1 < len(keys):
+                beat["transition_to"] = keys[index + 1]
+            page["notes_beats"].append(beat)
+    return {
+        "research_question": "Does DrawnQ change the synthetic score across the three generated conditions C0, C1 and C2?",
+        "audience": "Reviewers of a synthetic cross-template mechanical stress case, not consumers of an empirical study",
+        "required_roles": ["question", "method", "result", "limitation", "conclusion"],
+        "speaker_beats_required": True,
+        "coverage": [
+            {"role": "question", "slide_ids": ["question"], "claim_ids": ["S2C1"]},
+            {"role": "method", "slide_ids": ["question", "workflow"], "claim_ids": ["S2C3", "S3C1", "S3C2"]},
+            {"role": "result", "slide_ids": ["results-chart", "results-table", "analysis"], "claim_ids": ["S4C1", "S4C2", "S4C3", "S4C4", "S5C1", "S5C2", "S5C3", "S6C1", "S6C2"]},
+            {"role": "limitation", "slide_ids": ["limitations"], "claim_ids": ["S7C1", "S7C2", "S7C3"]},
+            {"role": "conclusion", "slide_ids": ["conclusion"], "claim_ids": ["S8C1"], "depends_on_roles": ["question", "result", "limitation"], "uses_results": [{"slide_id": "results-chart", "claim_id": "S4C4"}]},
+        ],
+        "key_results": [{"slide_id": "results-chart", "claim_id": "S4C4"}],
+    }
+
+
 def make_deck_spec(input_dir: Path) -> dict[str, Any]:
     source = Presentation(str(input_dir / SOURCE_A_NAME))
     target = Presentation(str(input_dir / TARGET_B_NAME))
@@ -646,10 +729,12 @@ def make_deck_spec(input_dir: Path) -> dict[str, Any]:
             # Required because table-cell paragraphs are not ordinary bullets.
             page["mapped_existing_text"] = table_cells
         slides.append(page)
+    story = attach_story(slides)
     return {
         "case_id": CASE_ID,
         "synthetic_label": LABEL,
         "synthetic_only": True,
+        "story": story,
         "slide_count": SLIDE_COUNT,
         "preserve_template_slides": False,
         "default_body_font_pt": 20,
@@ -733,6 +818,12 @@ def validate_prepared_fixture(root: Path, spec: dict[str, Any]) -> None:
             raise AssertionError(f"Slide {number} target layout does not really exist")
         if not page["notes"].strip() or page["duration_sec"] <= 0:
             raise AssertionError(f"Slide {number} lacks notes or a positive duration")
+        if not page.get("id") or not page.get("notes_beats"):
+            raise AssertionError(f"Slide {number} lacks its narrative id or speaker beats")
+        if abs(sum(beat["duration_sec"] for beat in page["notes_beats"]) - page["duration_sec"]) > 0.01:
+            raise AssertionError(f"Slide {number} speaker beats do not sum to its planned duration")
+    if len({page["id"] for page in spec["slides"]}) != SLIDE_COUNT:
+        raise AssertionError("Narrative slide ids are not unique")
     chart = spec["slides"][3]["charts"][0]
     if chart["series"][0]["values"] != [40.0, 41.2, 42.0]:
         raise AssertionError("Native chart actual fixture values changed")
@@ -933,11 +1024,17 @@ def run_case(root: Path) -> dict[str, Any]:
         raise AssertionError(f"First run was not a fresh mechanical partial: {first_status}")
     result = read_json(output / "result.json")
     verification = read_json(output / "build" / "evidence_verification.json")
+    story_validation = read_json(output / "build" / "story_validation.json")
     render = read_json(output / "rendered" / "render_report.json")
+    fidelity = read_json(output / "rendered" / "render_fidelity.json")
     if result.get("status") != "partial":
         raise AssertionError("Fresh mechanical result must remain partial pending visual review")
     if verification.get("status") != "pass" or verification.get("success_gate", {}).get("accepted") is not True:
         raise AssertionError("Fresh run did not obtain evidence verification pass")
+    if story_validation.get("status") != "pass" or story_validation.get("speaker_beats", {}).get("count") != 16:
+        raise AssertionError(f"Narrative validation did not cover all sixteen speaker beats: {story_validation.get('errors')}")
+    if fidelity.get("status") not in {"pass", "review"} or fidelity.get("text_coverage", {}).get("status") != "available":
+        raise AssertionError("Actual PDF fidelity diagnostics were not completed")
     pptx_path = output / "presentation.pptx"
     pdf_path = output / "rendered" / "presentation.pdf"
     manifest_path = output / "review" / "slide_reviews.json"
@@ -946,7 +1043,11 @@ def run_case(root: Path) -> dict[str, Any]:
         "pdf": pdf_path,
         "manifest": manifest_path,
         "evidence_map": output / "build" / "evidence_map.json",
+        "story_validation": output / "build" / "story_validation.json",
+        "render_report": output / "rendered" / "render_report.json",
+        "render_fidelity": output / "rendered" / "render_fidelity.json",
         "mechanical_cache": pipeline_work / "mechanical_cache.json",
+        "build_stage_cache": pipeline_work / "build_stage_cache.json",
     }
     before = artifact_hashes(tracked)
     pptx_pages = len(Presentation(str(pptx_path)).slides)
@@ -968,7 +1069,7 @@ def run_case(root: Path) -> dict[str, Any]:
     require_command_ok(second, "Second identical mechanical run")
     if second_status.get("mechanical_reuse") is not True:
         raise AssertionError("Default reuse behavior was bypassed; this test never passes --no-reuse")
-    expected_skipped = {"inventory", "build", "audit", "evidence_verification", "render"}
+    expected_skipped = {"inventory", "build", "audit", "evidence_verification", "story_validation", "render", "render_fidelity"}
     skipped = set(second_status.get("stages_skipped", []))
     if second_status.get("status") != "partial" or second_status.get("mechanical_reuse") is not True:
         raise AssertionError(f"Second run did not mechanically reuse the unchanged fingerprint: {second_status}")
@@ -1008,6 +1109,13 @@ def run_case(root: Path) -> dict[str, Any]:
             "page_counts": {"pptx": pptx_pages, "pdf": pdf_pages, "pngs": len(pngs)},
             "deck_spec_sha256_after_second": spec_after,
             "evidence_status": verification.get("status"),
+            "story_status": story_validation.get("status"),
+            "speaker_beat_count": story_validation.get("speaker_beats", {}).get("count"),
+            "render_fidelity_status": fidelity.get("status"),
+            "pdf_text_coverage": {key: fidelity.get("text_coverage", {}).get(key) for key in ("expected_span_count", "matched_span_count", "not_found_span_count", "ambiguous_span_count")},
+            "render_warning_count": len(render.get("warnings", [])),
+            "build_stage_cache_created": (pipeline_work / "build_stage_cache.json").is_file(),
+            "request_count": None,
             "result_status": result.get("status"),
             "primary_output": str(pptx_path),
             "rendered_pdf": str(pdf_path),

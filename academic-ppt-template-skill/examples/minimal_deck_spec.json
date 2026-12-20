@@ -1,6 +1,8 @@
 {
   "example_only": true,
-  "example_note": "Synthetic interface shape only; no referenced source is bundled. build_deck.py refuses this file. Read the current case, inspect its actual sources/template, and create a new spec instead of copying values or attestations.",
+  "example_note": "Synthetic interface shape only; no referenced source is bundled. build_deck.py refuses this file. Read the current case, inspect its actual sources/template, and create a new spec instead of copying values or attestations. Real academic cases additionally require story coverage; see references/story-and-fidelity.md.",
+  "synthetic_only": true,
+  "synthetic_label": "SYNTHETIC INTERFACE EXAMPLE ONLY",
   "case_id": "synthetic-interface-example",
   "slide_count": 2,
   "min_body_font_pt": 16,
@@ -8,20 +10,35 @@
   "prune_unspecified": false,
   "slides": [
     {
+      "id": "cover",
       "layout": "Title Slide",
       "layout_mode": "text",
       "title": "合成示例：证据化演示接口",
       "subtitle": "仅说明调用方式，不是正式案例答案",
       "notes": "合成接口示例的封面备注。",
+      "notes_beats": [
+        {
+          "beat_id": "cover-scope",
+          "text": "说明本文件只展示合成接口，不提供研究结论或可继承的复核证明。",
+          "duration_sec": 20,
+          "claim_ids": [],
+          "visual_ids": [],
+          "transition_to": "native-evidence"
+        }
+      ],
       "duration_sec": 20,
       "evidence": [],
       "uncertainties": []
     },
     {
+      "id": "native-evidence",
       "layout": "Title and Content",
       "layout_mode": "two_figures",
       "title": "原生表格与图表逐项对应来源",
-      "takeaway": "示例数值不构成科研结论。",
+      "takeaway": {
+        "text": "合成测量值为 42.0 单位；该示例数值不构成科研结论。",
+        "claim_ids": ["EX-C1"]
+      },
       "bullets": [
         {
           "text": "合成测量值为 42.0 单位。",
@@ -31,6 +48,7 @@
       ],
       "tables": [
         {
+          "id": "example-table",
           "columns": ["Quantity", "Value"],
           "rows": [["Synthetic measurement", "42.0 units"]],
           "column_width_ratios": [2, 1],
@@ -61,6 +79,7 @@
       ],
       "charts": [
         {
+          "id": "example-chart",
           "chart_type": "line",
           "categories": ["Synthetic A", "Synthetic B"],
           "series": [
@@ -70,7 +89,7 @@
             }
           ],
           "show_legend": true,
-          "font_pt": 11,
+          "font_pt": 12,
           "caption": "合成原生图表",
           "source": {
             "source_file": "synthetic-note.md",
@@ -113,6 +132,22 @@
         "42.0 units"
       ],
       "notes": "合成备注：说明表格每个单元格和图表每个系列都需要独立来源核对；实际运行时还必须查看本页真实 PNG。",
+      "notes_beats": [
+        {
+          "beat_id": "native-read",
+          "text": "先核对合成表格和图表中的 42.0 单位，再说明逐行、逐点来源记录的区别。",
+          "duration_sec": 20,
+          "claim_ids": ["EX-C1"],
+          "visual_ids": ["example-table", "example-chart"]
+        },
+        {
+          "beat_id": "native-scope",
+          "text": "明确这些数字只是接口材料，实际交付仍须重新核对原文并查看当前渲染图。",
+          "duration_sec": 20,
+          "claim_ids": [],
+          "visual_ids": []
+        }
+      ],
       "duration_sec": 40,
       "evidence": [
         {

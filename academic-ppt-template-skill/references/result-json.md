@@ -16,6 +16,8 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
 
 已有非成功结果只有显式 `--overwrite-partial` 才能替换；已有 `success` 不会被初始化器覆盖。管线中途失败、超时、材料不足、语义/视觉复核 pending 或最终校验失败时，保留实际已经生成的产物并维持/恢复 `partial`。只要工作仍不完整，就不能为了字段好看改成成功。
 
+初始化占位和控制器错误会逐字登记为操作性不确定性。只有所有其他终审门禁通过后，`run_pipeline.py` 才从当前 `uncertainties` 移除这些已登记消息，避免成功结果仍声称“尚未初始化”或保留已经恢复的故障；Agent 的科学限制原样保留，故障历史留在 `changes`。终审失败会重新写入实际错误并恢复 partial。
+
 ## 2. 原 `output_contract` 永远优先
 
 `/input/case.json` 的原合同决定字段名、嵌套路径、类型、枚举和额外约束。`case_id` 必须存在，并与 `case_id` 或 `id` 一致。`primary_output`、`evidence`、`sources`、`uncertainties`、`changes` 等是常见合同字段，但不能用它们替代当前案例中的其他原名。
@@ -49,7 +51,10 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
     "evidence_map": "/app/output/build/evidence_map.json",
     "audit": "/app/output/build/audit.json",
     "evidence_verification": "/app/output/build/evidence_verification.json",
+    "story_validation": "/app/output/build/story_validation.json",
     "render_report": "/app/output/rendered/render_report.json",
+    "render_fidelity": "/app/output/rendered/render_fidelity.json",
+    "run_metrics": "/app/output/build/run_metrics.json",
     "visual_review_manifest": "/app/output/review/slide_reviews.json",
     "visual_review_validation": "/app/output/review/review_validation.json"
   },
@@ -85,6 +90,8 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
 | `build/audit.json` | `pass` 或 `review` | `sha256` 等于当前 PPTX；`case_requirement_checks.performed=true`；`target_template_check.performed=true`、`accepted=true`，且 `slide_checks` 与 `summary.slides` 数一致，每页均实际匹配目标模板。 |
 | `rendered/render_report.json` | `rendered` 或 `rendered_with_warnings` | `source.sha256` 等于当前 PPTX；存在真实 PDF 和 PNG 目录，`png_count>=1` 且目录中 `slide-*.png` 数量一致。 |
 | `build/evidence_verification.json` | `pass` | `success_gate.accepted=true`，`pptx_actual_sha256` 等于当前 PPTX。 |
+| `build/story_validation.json` | `pass` | `success_gate.accepted=true`，spec/case/evidence/PPTX 哈希均为当前版本；真实学术案例还须 `research_story_checked=true`。 |
+| `rendered/render_fidelity.json` | `pass` 或 `review` | PPTX/PDF 哈希与当前产物一致；`text_coverage.status="available"`，并由 render report 绑定该报告 SHA-256。warning 仍须看图处置。 |
 | `review/review_validation.json` | `pass` | `success_gate.accepted=true`，`pptx_sha256` 等于当前 PPTX。 |
 
 以上 JSON 必须存在且可解析。仅命令退出 0 不足：evidence 为 `review` 时可能退出 0，最终仍拒绝。审计 `review` 或渲染带 warning 只有在实际视觉复核与 warning disposition 全部接受后才可能成功。
@@ -101,7 +108,13 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
 
 证据报告 `pass` 表示机械检查无 error/warning，且每条 claim 都有精确的 Agent 语义复核记录。所有 claim 引文、来源哈希/页码、图片文件哈希与嵌入 blob、原生 visual 来源复核和 `mapped_existing_text` 必须满足 `evidence-spec.md`。pending 或仅“quote match”均不够。
 
-### 4.5 实际逐页视觉复核
+### 4.5 研究角色、结论依赖与实际讲稿
+
+真实学术案例必须覆盖 question、method、result、limitation、conclusion，结论显式引用 result 角色中的关键结果，limitation 有具体页和来源主张。角色可共享页面，但不得引用其他页面的 claim 充当本地证据。完整字段见 `story-and-fidelity.md`。
+
+`story_validation.json` 必须与当前 spec 和 evidence map 的 story 一致，speaker beat 的 claim/visual 引用均在本页解析，beat 时长合计等于页面时长，编译后的讲稿文本和哈希能从重新打开的 PPTX 中核实。`research_story_checked=true` 只表示这些结构和绑定检查已执行，不证明科学蕴含。仅在实际 case 同时含 `synthetic_only=true` 和非空 `synthetic_label` 时才允许合成例外，不能由 Agent 在规格中自行豁免真实案例。
+
+### 4.6 实际逐页视觉复核
 
 `review/slide_reviews.json` 必须绑定当前 PPTX、PDF 和每张实际 PNG。每张页记录均须：
 
@@ -112,7 +125,7 @@ python "$SKILL_DIR/scripts/prepare_run.py" \
 
 只有 Agent 实际打开并检查这些图片后才可填写 reviewed。`review_slides.py` 仅核验证书记录与哈希，不自动判断图片。`status="review"` 的 review validation 即使退出 0 也不满足成功。
 
-### 4.6 最终校验退出与警告语义
+### 4.7 最终校验退出与警告语义
 
 ```bash
 python "$SKILL_DIR/scripts/check_result.py" \
@@ -126,7 +139,7 @@ python "$SKILL_DIR/scripts/check_result.py" \
 
 ## 5. `run_pipeline.py` 的成功回路
 
-首轮管线只执行 prepare/inventory → build/migrate → audit → evidence verification → render → 初始化 pending review，然后明确返回 `partial`。Agent 必须打开实际 PNG、完成 review manifest、填齐原合同字段，再以 **相同全局 deadline** 和相同 case/input/output/work/spec/template/requirements 参数resume：
+首轮管线执行 prepare/inventory → build/migrate → audit → evidence verification → story validation → render → render fidelity → 初始化 pending review，然后明确返回 `partial`。Agent 必须打开实际 PNG、完成 review manifest、填齐原合同字段，再以 **相同全局 deadline** 和相同 case/input/output/work/spec/template/requirements 参数 resume：
 
 ```bash
 python "$SKILL_DIR/scripts/run_pipeline.py" \

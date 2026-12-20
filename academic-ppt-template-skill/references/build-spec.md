@@ -1,6 +1,6 @@
 # `deck_spec.json` 与可编辑构建规范
 
-本文对应当前 `scripts/build_deck.py`。它规定数据接口，不替 Agent 生成科研内容。正式规格必须来自当前案例；`example_only: true` 会被构建器拒绝，不能直接改名复制示例。
+本文对应当前 `scripts/build_deck.py`。它规定数据接口，不替 Agent 生成科研内容。正式规格必须来自当前案例；`example_only: true` 会被构建器拒绝，不能直接改名复制示例。研究角色、页/视觉 ID、结构化讲稿与 PDF 保真诊断另见 **[`story-and-fidelity.md`](story-and-fidelity.md)**。
 
 ## 1. 顶层字段与基本流程
 
@@ -10,6 +10,7 @@
 |---|---|
 | `case_id` | 与当前 `case.json` 完全一致。 |
 | `slide_count` | 最终页数约束；与实际页数不同时构建报错。 |
+| `story` | 真实学术案例必需的研究角色、关键结果与结论依赖；完整规则见主线规范。 |
 | `default_layout` | 页面未指定 `layout` 时的真实模板布局名或全局零基索引。 |
 | `default_body_font_pt`、`min_body_font_pt` | 正文字号初值与下限；页面字段可覆盖。 |
 | `preserve_template_slides` | 仅模板模式；默认 `false`，即排除模板自带示例页。 |
@@ -23,19 +24,23 @@
 
 每页可使用：
 
+- `id`：稳定且整册唯一的页面标识，供研究角色、讲稿引用和过渡使用。
 - `layout`：新页的模板布局。优先精确名称；也接受 `{"name": "..."}` 或 `{"index": 0}`。全局索引跨所有母版从零计数。重名布局不会被静默任选。
 - `source_slide`：起始稿的 **1 基页码**，只允许与 `--starting-deck` 同用。一个源页在一次构建中不可重复映射。
 - `action`：有 `source_slide` 时默认 `edit`；支持 `edit`、`keep`、`replace`、`delete`。无源页的新页默认 `append`。
-- `title`、`subtitle`、`bullets`、`takeaway`、`notes`、`duration_sec`、`evidence`、`uncertainties`。
-- `bullets[]`：`text`、0–4 级 `level`、`claim_ids`、`bullet`。`claim_ids` 必须能在本页 `evidence` 中找到；当前验证器也要求每条 evidence 的 `claim_id` 至少被一个 bullet 引用。
+- `title`、`subtitle`、`bullets`、`takeaway`、`notes`、`notes_beats`、`duration_sec`、`evidence`、`uncertainties`。
+- `bullets[]`：`text`、0–4 级 `level`、`claim_ids`、`bullet`。结构化 takeaway 使用 `{"text": "...", "claim_ids": [...]}`；讲稿 beat 的字段与时间约束见主线规范。
+- 所有 `claim_ids` 必须能在本页 `evidence` 中找到。每条 evidence 至少被一个 bullet、结构化 takeaway 或 speaker beat 引用；不能只把 ID 放在证据账本里而不进入当前页内容或备注。
+- 被讲稿指向的 `figures[]`、`tables[]`、`charts[]` 使用页内唯一 `id`，beats 通过 `visual_ids` 引用当前页实际对象。
 - `body_placeholder_index`：选择同类正文占位符的零基序号。
 - `clear_body`：无新 bullets 时清除正文占位符内容。
 - `layout_mode`：`text`、`figure`、`text_figure`、`two_figures` 或 `takeaway`。模式与实际 bullets/visuals 冲突会报错，不静默丢内容。
 - `text_width_ratio`：图文并排时文本占比，构建器限制在 0.25–0.65。
 - `body_font_pt`、`min_body_font_pt`、`title_font_pt` 等页面级排版参数。
+- `title_color`、`subtitle_color`：可选的 6 位十六进制 RGB（如 `"FFFFFF"`），写入标题/副标题占位符的每个文本 run。模板母版的标题样式可能覆盖布局颜色，深色封面应显式指定并查看渲染结果。
 - `mapped_existing_text`：登记保留或重建后已存在于 PPTX 的正文/表格文本，详见 `evidence-spec.md`。
 
-构建器不自动把标题、takeaway 或备注提升为科学证据，也不判断一项主张是否被原文蕴含。
+构建器不自动把标题、普通字符串 takeaway 或备注提升为科学证据，也不判断一项主张是否被原文蕴含。结构化 takeaway/beat 只建立本地引用关系，科学支持仍须逐条阅读原文。
 
 ## 3. 模板新建与起始稿改写的边界
 
@@ -57,7 +62,7 @@ shape id 是当前 PPTX 页内的运行时整数标识，不是跨页、跨文�
 
 **原位适配的目标身份**：builder 以实际 `--starting-deck` 路径和 SHA-256 同时填写 `source_deck` 与 `target_template`，其 role 为 `starting_deck_provides_target_template`。这是可核查的输入身份声明，不是版式正确性的证明。独立审计必须读取任务要求中的模板 hash，重新打开被要求保持的目标稿，并逐页比较 layout、placeholder、master/theme 签名；不一致即失败。输入变更后重新构建和审计，勿手工沿用旧哈希或绕过该门禁。
 
-`run_pipeline.py` 会在原位 build 后立即执行独立 audit，再执行 evidence verification、render 和 pending review 初始化。若模板身份、版式或证据不合格，则保持 partial；正确构建仍需 Agent 真实看图，不能因 hash 匹配而直接成功。
+`run_pipeline.py` 会在原位 build 后依次执行独立 audit、evidence verification、story validation、真实 render、render fidelity 和 pending review 初始化。若模板身份、版式、来源、主线或必要诊断不合格，则保持 partial；正确构建仍需 Agent 真实看图，不能因 hash 匹配而直接成功。
 
 ## 4. `replace_content` 是对象清理，不是语义迁移
 
@@ -128,6 +133,8 @@ PDF 区域可用 `extract_pdf_figure.py` 提取。其 `--bbox X0 Y0 WIDTH HEIGHT
 
 至少一列、一行数据，每行长度必须等于列数。生成的是 PowerPoint 表格对象，不是表格截图。`caption` 可选，仍是独立可编辑文本框。构建器将插入后的最终 `shape_id`、表头、数据行和来源复制到 evidence map。
 
+可选 `height_in`（正数，单位英寸）限制表格/图表/图片的显示高度，超出可用区域时取可用高度；`vertical_align` 为 `top` 或 `center`（默认），图注紧随对象下方。单行流程表不设置时会撑满整个单元格。
+
 每个数据行（不含表头）必须有一条 `data_points` 记录。`row_index` 从 0 开始，`values` 与实际单元格一致；每行负责自己的来源页/引文/`semantic_review`。验证器读取 PPTX 实际表头和单元格，不能用整表复核漏掉某一行。合成 `quote` 仅示意形状，正式案例必须来自读取到的真实来源。对象级 `native_visual_review` 另用于核对标签、单位和结构，不能代替逐行或渲染可读性检查。直接、计算和图读值的区别见 `evidence-spec.md`。
 
 ## 7. 原生可编辑图表
@@ -142,7 +149,7 @@ PDF 区域可用 `extract_pdf_figure.py` 提取。其 `--bbox X0 Y0 WIDTH HEIGHT
     {"name": "Synthetic units", "values": [40.0, 42.0]}
   ],
   "show_legend": true,
-  "font_pt": 11,
+  "font_pt": 12,
   "caption": "Synthetic source-supported chart",
   "source": {"source_file": "synthetic-note.pdf", "page": 1},
   "native_visual_review": {
@@ -205,6 +212,16 @@ python "$SKILL_DIR/scripts/verify_evidence.py" \
   --inventory /app/work/input_inventory.json \
   --pptx /app/output/presentation.pptx \
   --out /app/output/build/evidence_verification.json
+python "$SKILL_DIR/scripts/verify_story.py" \
+  --spec /app/work/deck_spec.json --evidence /app/output/build/evidence_map.json \
+  --pptx /app/output/presentation.pptx --case /input/case.json \
+  --out /app/output/build/story_validation.json
+python "$SKILL_DIR/scripts/render_deck.py" \
+  --pptx /app/output/presentation.pptx --outdir /app/output/rendered
+python "$SKILL_DIR/scripts/render_fidelity.py" \
+  --pptx /app/output/presentation.pptx \
+  --render-report /app/output/rendered/render_report.json \
+  --out /app/output/rendered/render_fidelity.json
 ```
 
 `build_report.status=success` 仅表示构建阶段未记录错误，报告自身的 `visual_review.status` 仍为 `required`。最终 `result.json` 的 `success` 必须满足 `result-json.md` 的全部严格门槛。

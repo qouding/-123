@@ -12,7 +12,10 @@
     "evidence_map": "/app/output/build/evidence_map.json",
     "audit": "/app/output/build/audit.json",
     "evidence_verification": "/app/output/build/evidence_verification.json",
+    "story_validation": "/app/output/build/story_validation.json",
     "render_report": "/app/output/rendered/render_report.json",
+    "render_fidelity": "/app/output/rendered/render_fidelity.json",
+    "run_metrics": "/app/output/build/run_metrics.json",
     "visual_review_manifest": "/app/output/review/slide_reviews.json",
     "visual_review_validation": "/app/output/review/review_validation.json"
   },

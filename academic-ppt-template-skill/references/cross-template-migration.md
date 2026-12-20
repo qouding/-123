@@ -212,7 +212,7 @@ python "$SKILL_DIR/scripts/migrate_deck.py" \
   --report-dir /app/output/build
 ```
 
-生成 `migration_spec.resolved.json`、`migration_report.json`、无损图片资产、PPTX、build report 和 evidence map。对象覆写/遗漏、图片导出失败或 builder error 都不允许被视为成功迁移。迁移 report 为 success 也只完成机械重建，后续语义和视觉门禁仍必需。
+生成 `migration_spec.resolved.json`、`migration_report.json`、无损图片资产、PPTX、build report 和 evidence map。对象覆写/遗漏、图片导出失败或 builder error 都不允许被视为成功迁移。迁移 report 为 success 也只完成机械重建，后续来源语义、研究主线/实际讲稿、PDF 保真和视觉门禁仍必需；新增字段见 **[`story-and-fidelity.md`](story-and-fidelity.md)**。
 
 ```bash
 python "$SKILL_DIR/scripts/audit_deck.py" \
@@ -226,8 +226,16 @@ python "$SKILL_DIR/scripts/verify_evidence.py" \
   --inventory /app/work/input_inventory.json \
   --pptx /app/output/presentation.pptx \
   --out /app/output/build/evidence_verification.json
+python "$SKILL_DIR/scripts/verify_story.py" \
+  --spec /app/work/migration_spec.json --evidence /app/output/build/evidence_map.json \
+  --pptx /app/output/presentation.pptx --case /input/case.json \
+  --out /app/output/build/story_validation.json
 python "$SKILL_DIR/scripts/render_deck.py" \
   --pptx /app/output/presentation.pptx --outdir /app/output/rendered
+python "$SKILL_DIR/scripts/render_fidelity.py" \
+  --pptx /app/output/presentation.pptx \
+  --render-report /app/output/rendered/render_report.json \
+  --out /app/output/rendered/render_fidelity.json
 ```
 
 ### `run_pipeline.py` 双输入首轮

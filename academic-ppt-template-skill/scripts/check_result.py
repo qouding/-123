@@ -259,6 +259,7 @@ def main() -> int:
         artifacts = result.get("artifacts") if isinstance(result.get("artifacts"), dict) else {}
         primary = artifacts.get("pptx") or artifacts.get("presentation") or artifacts.get("deck") or result.get("primary_output")
         current_pptx_hash = None
+        current_pdf_hash = None
         if not isinstance(primary, str) or not primary.lower().endswith(".pptx"):
             errors.append("success requires an actual PPTX in artifacts.pptx or primary_output")
         else:
@@ -308,6 +309,8 @@ def main() -> int:
             png_dir = Path(png_dir_value) if isinstance(png_dir_value, str) and Path(png_dir_value).is_absolute() else output_root / str(png_dir_value or "")
             if not pdf_path.is_file() or pdf_path.suffix.lower() != ".pdf":
                 errors.append("success render report does not reference an existing PDF")
+            else:
+                current_pdf_hash = sha256_file(pdf_path)
             png_count = render_output.get("png_count")
             if not png_dir.is_dir() or not isinstance(png_count, int) or png_count < 1:
                 errors.append("success render report does not reference existing slide PNGs")
@@ -319,8 +322,10 @@ def main() -> int:
     if result.get("status") == "success":
         strict_expectations = [
             ("evidence_verification", output_root / "build" / "evidence_verification.json", "pptx_actual_sha256"),
+            ("story_validation", output_root / "build" / "story_validation.json", "pptx_sha256"),
             ("visual_review", output_root / "review" / "review_validation.json", "pptx_sha256"),
         ]
+        strict_reports: dict[str, dict[str, Any]] = {}
         for label, report_path, hash_field in strict_expectations:
             if not report_path.is_file():
                 errors.append(f"success requires {label} report: {report_path}")
@@ -336,6 +341,35 @@ def main() -> int:
                 errors.append(f"success rejected because {label} report status is {strict_report.get('status')!r} or success_gate is not accepted")
             if current_pptx_hash and strict_report.get(hash_field) != current_pptx_hash:
                 errors.append(f"{label} report does not target the current PPTX SHA-256")
+            strict_reports[label] = strict_report
+        story_report = strict_reports.get("story_validation", {})
+        fixture_case = case.get("synthetic_only") is True and isinstance(case.get("synthetic_label"), str) and bool(case.get("synthetic_label", "").strip())
+        if story_report and not fixture_case and story_report.get("research_story_checked") is not True:
+            errors.append("Academic success requires an actually checked research-story and speaker-beat contract")
+        evidence_map_path = output_root / "build" / "evidence_map.json"
+        if story_report and (not evidence_map_path.is_file() or story_report.get("evidence_sha256") != sha256_file(evidence_map_path)):
+            errors.append("Story validation does not target the current evidence map")
+        fidelity_path = output_root / "rendered" / "render_fidelity.json"
+        if not fidelity_path.is_file():
+            errors.append("success requires actual-PDF render_fidelity.json diagnostics")
+        else:
+            try:
+                fidelity = json.loads(fidelity_path.read_text(encoding="utf-8"))
+                if not isinstance(fidelity, dict):
+                    raise TypeError("Render fidelity report must be an object")
+                if fidelity.get("status") not in {"pass", "review"} or fidelity.get("errors"):
+                    errors.append("Render fidelity diagnostics are incomplete or failed")
+                fidelity_source = fidelity.get("source", {})
+                if current_pptx_hash and fidelity_source.get("pptx_sha256") != current_pptx_hash:
+                    errors.append("Render fidelity diagnostics do not target the current PPTX")
+                if current_pdf_hash and fidelity_source.get("pdf_sha256") != current_pdf_hash:
+                    errors.append("Render fidelity diagnostics do not target the current PDF")
+                if fidelity.get("text_coverage", {}).get("status") != "available":
+                    errors.append("Success requires actual per-page PPTX-to-PDF text coverage, not an unavailable diagnostic")
+                if parsed_reports.get("render", {}).get("render_fidelity", {}).get("sha256") != sha256_file(fidelity_path):
+                    errors.append("Render report does not bind the current render-fidelity report hash")
+            except Exception as exc:
+                errors.append(f"Cannot parse render fidelity diagnostics: {exc}")
         audit_report = parsed_reports.get("audit", {})
         if audit_report and audit_report.get("case_requirement_checks", {}).get("performed") is not True:
             errors.append("success requires audit against independent case/run requirements")
