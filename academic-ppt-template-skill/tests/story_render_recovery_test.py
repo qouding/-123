@@ -384,6 +384,61 @@ raise SystemExit(2)
         table_mismatch("declared row differing from actual cells is reported precisely", lambda page: page["figures"][next(index for index, figure in enumerate(page["figures"]) if figure.get("kind") == "table")]["data_points"][0].update({"values": ["C0", "99.9", "8"]}), "native_table_cells_mismatch")
         table_mismatch("direct value absent from its own quote is reported precisely", lambda page: page["figures"][next(index for index, figure in enumerate(page["figures"]) if figure.get("kind") == "table")]["data_points"][0].update({"quote": "Table row C1 records 41.2 units with n = 8."}), "native_table_value_not_in_quote")
 
+        # Non-research scope: only a quotation from the current case description can exempt research roles.
+        def story_run(name: str, mutation: Callable[[dict[str, Any], dict[str, Any]], None]) -> tuple[dict[str, Any], dict[str, Any]]:
+            candidate_spec = copy.deepcopy(valid_spec)
+            candidate_evidence = copy.deepcopy(valid_evidence)
+            mutation(candidate_spec, candidate_evidence)
+            candidate_evidence["story"] = candidate_spec.get("story")
+            directory = root / "story_scope" / name
+            directory.mkdir(parents=True, exist_ok=True)
+            candidate_case = read_json(case)
+            candidate_case["synthetic_only"] = False
+            write_json(directory / "case.json", candidate_case)
+            write_json(directory / "spec.json", candidate_spec)
+            write_json(directory / "evidence.json", candidate_evidence)
+            completed = fixture.execute([sys.executable, runtime / "verify_story.py", "--spec", directory / "spec.json", "--evidence", directory / "evidence.json", "--pptx", pptx_path, "--case", directory / "case.json", "--out", directory / "report.json"], timeout=60)
+            return completed, read_json(directory / "report.json")
+
+        def non_research(quote: str) -> Callable[[dict[str, Any], dict[str, Any]], None]:
+            def apply(spec: dict[str, Any], evidence: dict[str, Any]) -> None:
+                story = spec["story"]
+                story.update({"case_kind": "non_research", "justification": {"quote": quote}, "required_roles": ["question", "method"], "key_results": []})
+                story["coverage"] = [item for item in story["coverage"] if item["role"] in {"question", "method"}]
+            return apply
+        case_description = str(read_json(case).get("description", ""))
+        completed, document = story_run("sourced_non_research", non_research(case_description))
+        check(completed["returncode"] == 0 and document.get("status") == "pass" and document.get("case_kind") == "non_research" and any(item.get("code") == "non_research_story_scope" for item in document.get("warnings", [])), "sourced non-research case passes with the omitted roles recorded", document.get("errors"))
+        completed, document = story_run("unsourced_non_research", non_research("This declaration is not present in the case description."))
+        check(completed["returncode"] == 2 and "non_research_justification_unsourced" in {item.get("code") for item in document.get("errors", [])}, "non-research scope without a case quotation is rejected", document.get("errors"))
+        completed, document = story_run("research_cannot_drop_roles", lambda spec, evidence: None)
+        check(completed["returncode"] == 0 and document.get("status") == "pass" and document.get("case_kind") == "research", "a research case keeps every declared role validated", document.get("errors"))
+
+        # Review hints narrow the inspection work; grouped dispositions keep one record per warning code.
+        hint_manifest = root / "review_hints" / "slide_reviews.json"
+        hint_manifest.parent.mkdir(parents=True, exist_ok=True)
+        fixture.execute([sys.executable, runtime / "review_slides.py", "init", "--pptx", pptx_path, "--render-report", output / "rendered" / "render_report.json", "--audit", output / "build" / "audit.json", "--evidence", output / "build" / "evidence_map.json", "--manifest", hint_manifest], timeout=60)
+        hint_document = read_json(hint_manifest)
+        hints = {item["slide"]: item.get("inspection_hint") for item in hint_document["slides"]}
+        check(hints.get(3) == "full_png_required" and hints.get(1) == "contact_sheet_permitted_if_legible", "slides with visuals are marked for full-resolution inspection", hints)
+        current = read_json(output / "rendered" / "render_report.json").get("warnings", [])
+        grouped: dict[tuple[str, str], list[int]] = {}
+        page_less = [{"origin": "render", "code": str(item.get("stage")), "slide": None, "action": "accepted_after_inspection", "reviewer": "agent", "visual_confirmation": True, "reason": "SYNTHETIC VALIDATOR PROBE ONLY; not an actual visual review"} for item in current if isinstance(item, dict) and not isinstance(item.get("slide"), int)]
+        for item in current:
+            if isinstance(item, dict) and isinstance(item.get("slide"), int):
+                grouped.setdefault(("render", str(item.get("stage"))), []).append(item["slide"])
+        audit_warnings = read_json(output / "build" / "audit.json").get("issues", [])
+        audit_grouped: dict[str, list[int]] = {}
+        for item in audit_warnings:
+            if isinstance(item, dict) and item.get("severity") == "warning" and isinstance(item.get("slide"), int):
+                audit_grouped.setdefault(str(item.get("code")), []).append(item["slide"])
+        page_less += [{"origin": "audit", "code": code, "slides": numbers, "action": "accepted_after_inspection", "reviewer": "agent", "visual_confirmation": True, "reason": "SYNTHETIC VALIDATOR PROBE ONLY; not an actual visual review"} for code, numbers in audit_grouped.items()]
+        hint_document["warning_dispositions"] = page_less + [{"origin": origin, "code": code, "slides": numbers, "action": "accepted_after_inspection", "reviewer": "agent", "visual_confirmation": True, "reason": "SYNTHETIC VALIDATOR PROBE ONLY; not an actual visual review"} for (origin, code), numbers in grouped.items()]
+        write_json(hint_manifest, hint_document)
+        fixture.execute([sys.executable, runtime / "review_slides.py", "validate", "--pptx", pptx_path, "--render-report", output / "rendered" / "render_report.json", "--audit", output / "build" / "audit.json", "--manifest", hint_manifest, "--out", hint_manifest.parent / "validation.json"], timeout=60)
+        hint_codes = {item.get("code") for item in read_json(hint_manifest.parent / "validation.json").get("errors", [])}
+        check("warning_disposition_missing" not in hint_codes and "warning_disposition_targets_stale_issue" not in hint_codes and "slide_review_incomplete" in hint_codes, "grouped dispositions cover same-code warnings while pending slides still fail", sorted(hint_codes))
+
         status = "passed_mechanical_and_negative_diagnostics_pending_agent_visual_review"
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"

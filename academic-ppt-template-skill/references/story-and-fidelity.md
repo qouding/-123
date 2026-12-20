@@ -33,7 +33,9 @@
 }
 ```
 
-以上只展示字段形状。真实角色分配应由当前材料决定，不能为满足结构而编造限制、结果或结论。`spec.story` 与构建后 `evidence_map.story` 必须完全一致。
+以上只展示字段形状。真实角色分配应由当前材料决定，不能为满足结构而编造限制、结果或结论。
+
+案例说明本身表明任务不是研究论文叙事时（例如纯模板适配），可声明 `"case_kind": "non_research"`，并在 `"justification": {"quote": "..."}` 中原样引用 `case.json` 里证明这一点的句子。验证器要求引文出现在当前案例描述中；仍声明的角色照常完整核验，未分配的研究角色记入 `non_research_story_scope` warning。研究论文案例不得借此省略结果或限制。`spec.story` 与构建后 `evidence_map.story` 必须完全一致。
 
 `synthetic_only: true` 的简化例外只在**实际 case 元数据**同时含 `synthetic_only: true` 和非空 `synthetic_label` 时适用；规格中自行添加 synthetic 字样不能豁免真实案例。即使合成案例提供完整主线，验证器仍会实际检查其依赖与讲稿。
 

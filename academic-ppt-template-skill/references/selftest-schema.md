@@ -81,13 +81,13 @@
 | 41 | damaged audit cannot pass success gate | 损坏 audit JSON 时拒绝 success。 |
 | 42 | restored reports still require real visual review | 恢复机械报告后仍拒绝 pending 视觉复核。 |
 
-最终实际 `self_test_report.json` 为 `status="passed"`、`check_count=42`、`passed_checks=42`、`error=null`；起止时间为 `2026-12-20T07:26:57.644684+00:00` 至 `2026-12-20T07:27:32.846095+00:00`，Python 3.12.4。提交包不包含临时二进制或这份运行报告。
+最终实际 `self_test_report.json` 为 `status="passed"`、`check_count=42`、`passed_checks=42`、`error=null`；起止时间为 `2026-12-20T09:00:00.374211+00:00` 至 `2026-12-20T09:00:34.698106+00:00`，Python 3.12.4。提交包不包含临时二进制或这份运行报告。
 
 ## 3. Pending 拒绝与真实正向成功是两个阶段
 
 smoke 特意证明视觉记录 pending 时必须拒绝 success，没有自动看图捷径。机械逻辑覆盖与真实科研判断也不能相互替代。
 
-当前代码另有 `tests/story_render_recovery_test.py` 的 43 项主线/PDF 保真/恢复检查，以及 8 页 A→B 合成科研式案例。后者每页有备注和时长，共 16 个 speaker beats，包含 3 个图表实际值、3 个表格数据行及各自来源复核；Agent 先查看真实源页再迁移，成品生成实际 PDF 和 8 张 PNG，第二次原样完整命令使用内容指纹复用机械产物。最新首次机械流程为 22.173 s，同指纹复用为 2.497 s。主代理逐页打开当前 PNG；重建后仅在每张 PNG 哈希完全相同时重绑定相同观察到新 PPTX/PDF。最终 8 页和另一个 5 页恢复案例的 `result_validation.json` 均为 `status=valid`、0 errors、0 warnings，复用与正向结果均只对该合成版本成立，详见 `SELF_TEST.md`。
+当前代码另有 `tests/story_render_recovery_test.py` 的 48 项主线/PDF 保真/恢复检查，以及 8 页 A→B 合成科研式案例。后者每页有备注和时长，共 16 个 speaker beats，包含 3 个图表实际值、3 个表格数据行及各自来源复核；Agent 先查看真实源页再迁移，成品生成实际 PDF 和 8 张 PNG，第二次原样完整命令使用内容指纹复用机械产物。最新首次机械流程为 22.173 s，同指纹复用为 2.497 s。主代理逐页打开当前 PNG；重建后仅在每张 PNG 哈希完全相同时重绑定相同观察到新 PPTX/PDF。最终 8 页和另一个 5 页恢复案例的 `result_validation.json` 均为 `status=valid`、0 errors、0 warnings，复用与正向结果均只对该合成版本成立，详见 `SELF_TEST.md`。
 
 反向路径仍然保留：处于 review 的非完整证据、缺审核模板、pending 图像、残余问题或错误报告都不能转为 success。上述正向结果仅属于合成接口，不能外推真实论文、正式三案例增益或正式成绩。
 

@@ -23,7 +23,7 @@
 - `references/`：按需读取的当前规范。
 - `examples/`：合成 `example_only` 结构；构建器拒绝直接把规格示例当案例。
 - `tests/smoke_test.py`：当前 42 项隔离合成回归，包括直接值拒绝、未复核数据拒绝和计算值说明。
-- `tests/story_render_recovery_test.py`：43 项主线、PDF 保真、原生字号/DPI、文字对比度、故障恢复和操作性消息回归；故障在运行副本中注入，不改包内脚本，也不自动看图。
+- `tests/story_render_recovery_test.py`：48 项主线、PDF 保真、原生字号/DPI、文字对比度、故障恢复和操作性消息回归；故障在运行副本中注入，不改包内脚本，也不自动看图。
 - `tests/realistic_case_test.py`：8 页、16 个 speaker beats、跨模板 A→B、原生图表逐点/表格逐行、真实渲染和机械复用的压力案例。prepare 后必须先由 Agent 查看真实源图，不会自动通过。
 - `SELF_TEST.md`：实际测试结果、耗时与适用边界，不宣称官方成绩或基础 Agent 对照结论。
 
@@ -157,6 +157,6 @@ PYTHONDONTWRITEBYTECODE=1 python -B tests/realistic_case_test.py run \
   --work-dir /tmp/academic-ppt-skill-realistic
 ```
 
-当前基础回归实际为 42/42，主线/保真/恢复回归为 43/43。8 页跨模板合成压力案例的最新首次机械流程为 22.173 s，同指纹复跑为 2.497 s；16 个 speaker beats、3 个原生图表点、3 个表格数据行、真实 PDF/PNG 和最终合同均通过。耗时只是本次本机机械命令，不包含科研理解、模型请求或 Agent 看图。报告状态在自动测试结束时仍明确等待视觉复核；随后 Agent 逐页看图，并只在 PNG SHA-256 完全一致时重绑定同像素观察到新 PPTX/PDF。详见 `SELF_TEST.md`。
+当前基础回归实际为 42/42，主线/保真/恢复回归为 48/48。8 页跨模板合成压力案例的最新首次机械流程为 22.173 s，同指纹复跑为 2.497 s；16 个 speaker beats、3 个原生图表点、3 个表格数据行、真实 PDF/PNG 和最终合同均通过。耗时只是本次本机机械命令，不包含科研理解、模型请求或 Agent 看图。报告状态在自动测试结束时仍明确等待视觉复核；随后 Agent 逐页看图，并只在 PNG SHA-256 完全一致时重绑定同像素观察到新 PPTX/PDF。详见 `SELF_TEST.md`。
 
 本目录已随仓库公开，链接见 `GITHUB_URL.txt`；当前版本未提交平台参赛，公开链接本身不代表任何评分结果。提交包只含 UTF-8 文本，无二进制演示文件、临时报告、符号链接或凭据。

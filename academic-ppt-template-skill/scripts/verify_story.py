@@ -101,6 +101,7 @@ class StoryValidator:
             "pptx_sha256": self._pptx_hash,
             "case_sha256": self._case_hash,
             "synthetic_fixture_only": self.fixture,
+            "case_kind": getattr(self, "_case_kind", "research"),
             "research_story_checked": story_checked,
             "required_roles": self._required_roles,
             "role_coverage": self.role_records,
@@ -139,7 +140,23 @@ class StoryValidator:
         if not string_array(self._required_roles) or len(self._required_roles) != len(set(self._required_roles)):
             self.error("required_roles_type", "story.required_roles must contain unique non-empty role names")
             self._required_roles = []
-        if not self.fixture:
+        # A template/formatting case whose own case description does not present a research study
+        # may declare case_kind="non_research". The declaration must quote that description, so the
+        # exception cannot exempt a paper-based case; every role that is still declared is fully validated.
+        self._case_kind = story.get("case_kind", "research")
+        if self._case_kind not in {"research", "non_research"}:
+            self.error("story_case_kind", "story.case_kind must be 'research' or 'non_research'")
+            self._case_kind = "research"
+        if not self.fixture and self._case_kind == "non_research":
+            justification = story.get("justification")
+            quote = normalized(str(justification.get("quote", ""))) if isinstance(justification, dict) else ""
+            case_text = normalized(json.dumps(self.case, ensure_ascii=False))
+            if not quote or quote not in case_text:
+                self.error("non_research_justification_unsourced", "A non_research story must quote the current case description that shows the task is not a research-paper narrative", quote=quote[:160])
+            omitted = sorted(set(CORE_ROLES) - set(self._required_roles))
+            if omitted:
+                self.warnings.append({"code": "non_research_story_scope", "message": "Case declared non_research with a sourced justification; these research roles are not assigned", "omitted_roles": omitted})
+        elif not self.fixture:
             missing_core = sorted(set(CORE_ROLES) - set(self._required_roles))
             if missing_core:
                 self.error("core_story_roles_missing", "Academic cases must assign question, method, result, limitation and conclusion roles; roles may share slides when appropriate", missing_roles=missing_core)
@@ -237,7 +254,7 @@ class StoryValidator:
                     self.error("coverage_dependency_dangling", "A role dependency must reference another declared coverage role", role=record["role"], dependency=dependency)
 
         key_results = story.get("key_results")
-        if not isinstance(key_results, list) or (not key_results and not self.fixture):
+        if not isinstance(key_results, list) or (not key_results and not self.fixture and "result" in self._required_roles):
             self.error("key_results_required", "Academic stories require at least one explicit key result reference")
             key_results = []
         parsed_key_results = self._result_references(key_results, "key_results", role_slide_ids.get("result", set()), role_claims.get("result", set()), spec_pages)

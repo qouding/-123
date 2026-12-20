@@ -4,7 +4,7 @@
 
 ## 1. 基础套件：42/42 通过
 
-最终执行 `tests/smoke_test.py` 的实际报告为 `status=passed`、`check_count=42`、`passed_checks=42`、`error=null`，起止时间为 `2026-12-20T07:26:57.644684+00:00` 至 `2026-12-20T07:27:32.846095+00:00`，Python 3.12.4。
+最终执行 `tests/smoke_test.py` 的实际报告为 `status=passed`、`check_count=42`、`passed_checks=42`、`error=null`，起止时间为 `2026-12-20T09:00:00.374211+00:00` 至 `2026-12-20T09:00:34.698106+00:00`，Python 3.12.4。
 
 覆盖输入/模板清点、真实目标继承、起始稿重排、A→B 重建、证据与引文、原生图表逐点/表格逐行核对、计算值推导、PDF/PNG、partial-first、合同类型、故障恢复和最终成功门禁。返回非零的负向检查表示系统正确拒绝违规结果，不等于一次成功交付。逐项名称见 [`references/selftest-schema.md`](references/selftest-schema.md)。
 
@@ -16,9 +16,9 @@ PYTHONDONTWRITEBYTECODE=1 python -B tests/smoke_test.py \
 
 `reportlab` 仅用于测试现场生成合成源 PDF。复跑后必须读取新报告，不得沿用本文计数代替执行。
 
-## 2. 主线、PDF 保真与恢复套件：43/43 通过
+## 2. 主线、PDF 保真与恢复套件：48/48 通过
 
-`tests/story_render_recovery_test.py` 的最终报告为 `status=passed_mechanical_and_negative_diagnostics_pending_agent_visual_review`、`check_count=43`、`passed_checks=43`、`error=null`，起止时间为 `2026-12-20T07:25:21.879684+00:00` 至 `2026-12-20T07:26:49.044122+00:00`。报告中的 `output_dir` 和 `pipeline_work_dir` 指向该次独立机械输出，避免覆盖此前已经终审的成功结果。
+`tests/story_render_recovery_test.py` 的最终报告为 `status=passed_mechanical_and_negative_diagnostics_pending_agent_visual_review`、`check_count=48`、`passed_checks=48`、`error=null`，起止时间为 `2026-12-20T08:58:08.993201+00:00` 至 `2026-12-20T08:59:41.785723+00:00`。报告中的 `output_dir` 和 `pipeline_work_dir` 指向该次独立机械输出，避免覆盖此前已经终审的成功结果。
 
 主案例为 5 页、70 秒、10 个 speaker beats 的合成学术型接口，含原生图表和表格。检查覆盖：
 
@@ -31,6 +31,7 @@ PYTHONDONTWRITEBYTECODE=1 python -B tests/smoke_test.py \
 - 渲染文字颜色与所在位置背景几乎相同时的 `render_text_color_matches_background` 提示，以及正常深色表头白字不被误报；
 - 封面显式 `title_color` 写入重开后的 PPTX、`height_in` 压缩单行原生表格；
 - 表格直接值与实际单元格或自身引文不符时给出精确错误码，不再退化为 `internal_verification_error`；
+- 非研究型案例凭 `case.json` 原文引用通过主线检查、无引用被拒绝、研究型案例仍完整核验；看图提示标记含视觉对象的页，分组 disposition 覆盖同码 warning 且未复核页仍不通过；
 - 操作性初始化/故障消息与科学限制的分离清理，以及控制器不虚构 `request_count`。
 
 故障只注入运行目录中的脚本副本，包内文件未被修改。自动测试结束时视觉清单仍刻意保持 pending；脚本没有、也不能代替 Agent 看图。

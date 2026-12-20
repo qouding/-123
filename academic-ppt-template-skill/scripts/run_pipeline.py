@@ -396,7 +396,7 @@ class Pipeline:
             self.checkpoint("mechanical_cache", "success", f"Reusing mechanically validated PPTX/PDF/PNGs for unchanged case, inputs, spec, template, requirements and scripts: {reused['pptx_sha256']}")
             self.append_change("Reused existing mechanically validated outputs for an unchanged content fingerprint; no rebuild, re-render or reset of existing visual observations was performed.")
             if not (self.output / "review" / "slide_reviews.json").is_file():
-                ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--manifest", self.output / "review" / "slide_reviews.json"], reserve=35)
+                ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--evidence", self.output / "build" / "evidence_map.json", "--manifest", self.output / "review" / "slide_reviews.json"], reserve=35)
                 if not ok:
                     return self.finish("review_initialization", detail)
             self.checkpoint("render_and_visual_review", "review_required", "Unchanged mechanical artifacts reused; actual visual review/final contract checks remain mandatory")
@@ -449,7 +449,7 @@ class Pipeline:
         if not ok:
             return self.finish("render_fidelity", detail)
         self.append_change("Actual PDF text coverage, text bounds, requested/resolved fonts and rendered text metrics were recorded; warnings still require Agent PNG dispositions.")
-        ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--manifest", self.output / "review" / "slide_reviews.json", "--force"])
+        ok, detail = self.run("review_initialization", "review_slides.py", ["init", "--pptx", self.output / "presentation.pptx", "--render-report", self.output / "rendered" / "render_report.json", "--audit", self.output / "build" / "audit.json", "--evidence", self.output / "build" / "evidence_map.json", "--manifest", self.output / "review" / "slide_reviews.json", "--force"])
         if not ok:
             return self.finish("review_initialization", detail)
         self.dump(self.work / "mechanical_cache.json", {

@@ -101,13 +101,48 @@ def current_warnings(audit_path: Path | None, render: dict[str, Any]) -> list[di
     return warnings
 
 
+def inspection_hints(evidence_path: Path | None, warnings: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Mark slides that need the full-resolution PNG: visuals or current warnings.
+
+    Text-only slides without warnings may be judged from a legible contact sheet;
+    the hint narrows the work but never marks a slide as reviewed.
+    """
+    hints: dict[int, dict[str, Any]] = {}
+    visual_slides: dict[int, list[str]] = {}
+    if evidence_path and evidence_path.is_file():
+        try:
+            evidence = read_json(evidence_path)
+            for page in evidence.get("slides", []):
+                if not isinstance(page, dict):
+                    continue
+                kinds = sorted({str(figure.get("kind", "figure")) for figure in page.get("figures", []) if isinstance(figure, dict)})
+                if kinds:
+                    position = page.get("position_at_build")
+                    if isinstance(position, int):
+                        visual_slides[position] = kinds
+        except Exception:
+            visual_slides = {}
+    warned: dict[int, list[str]] = {}
+    for warning in warnings:
+        number = warning.get("slide")
+        if isinstance(number, int):
+            warned.setdefault(number, []).append(str(warning.get("code")))
+    for number in sorted(set(visual_slides) | set(warned)):
+        reasons = [f"visuals: {', '.join(visual_slides[number])}"] if number in visual_slides else []
+        reasons += [f"warning: {code}" for code in warned.get(number, [])]
+        hints[number] = {"inspection_hint": "full_png_required", "reasons": reasons}
+    return hints
+
+
 def init(args: argparse.Namespace) -> int:
     verified = load_record(args.pptx.resolve(), args.render_report.resolve())
     if args.manifest.exists() and not args.force:
         raise SystemExit(f"Review manifest already exists: {args.manifest}; use --force only for a new PPTX version")
+    hints = inspection_hints(Path(args.evidence).resolve() if args.evidence else None, current_warnings(args.audit, verified["render"]))
     slides = []
     for record in verified["pngs"]:
         slides.append({
+            **hints.get(record["slide"], {"inspection_hint": "contact_sheet_permitted_if_legible", "reasons": ["text-only slide without a current warning; open the full PNG if any text is not legible in the contact sheet"]}),
             "slide": record["slide"],
             "png_path": record["path"],
             "png_sha256": record["sha256"],
@@ -128,7 +163,7 @@ def init(args: argparse.Namespace) -> int:
         "pdf_sha256": verified["render"]["output"]["pdf_sha256"],
         "slides": slides,
         "warning_dispositions": [],
-        "instructions": "The Agent must inspect each actual slide PNG before setting status=reviewed. Use release_recommendation=release only for a fully clean reviewed page. Every false check or registered issue requires partial. Do not copy this template as proof of a review.",
+        "instructions": "The Agent must inspect each actual slide before setting status=reviewed: slides marked full_png_required (visuals or current warnings) need their own high-resolution PNG; other slides may be judged from a contact sheet only if every text item is legible there, otherwise open the full PNG. Use release_recommendation=release only for a fully clean reviewed page. Every false check or registered issue requires partial. Do not copy this template as proof of a review.",
     }
     dump_json(args.manifest, document)
     print(json.dumps({"manifest": str(args.manifest), "status": "pending", "slides": len(slides), "warnings_pending": len(current_warnings(args.audit, verified["render"]))}, ensure_ascii=False))
@@ -193,13 +228,21 @@ def validate(args: argparse.Namespace) -> int:
         if not isinstance(disposal, dict):
             errors.append({"code": "warning_disposition_type"})
             continue
-        key = {field: disposal.get(field) for field in ("origin", "code", "slide")}
-        identity = json.dumps(key, sort_keys=True)
-        if disposal.get("action") not in {"accepted_after_inspection", "residual_limitation"} or disposal.get("reviewer") != "agent" or not str(disposal.get("reason", "")).strip():
-            errors.append({"code": "warning_disposition_incomplete", "warning": key})
-        if disposal.get("visual_confirmation") is not True:
-            errors.append({"code": "warning_visual_confirmation_required", "warning": key})
-        keyed_dispositions[identity] = disposal
+        # One disposition may cover the same warning code on several slides through "slides": [..];
+        # each covered slide still needs its own reviewed record above.
+        targets = disposal.get("slides") if isinstance(disposal.get("slides"), list) and disposal.get("slides") else [disposal.get("slide")]
+        if not all(isinstance(number, int) or number is None for number in targets):  # None = warning not tied to one slide
+            errors.append({"code": "warning_disposition_targets_invalid", "warning": disposal})
+            continue
+        for number in targets:
+            key = {field: disposal.get(field) for field in ("origin", "code")}
+            key["slide"] = number
+            identity = json.dumps(key, sort_keys=True)
+            if disposal.get("action") not in {"accepted_after_inspection", "residual_limitation"} or disposal.get("reviewer") != "agent" or not str(disposal.get("reason", "")).strip():
+                errors.append({"code": "warning_disposition_incomplete", "warning": key})
+            if disposal.get("visual_confirmation") is not True:
+                errors.append({"code": "warning_visual_confirmation_required", "warning": key})
+            keyed_dispositions[identity] = {**disposal, "slide": number}
     for warning in warnings:
         identity = json.dumps(warning, sort_keys=True)
         if identity not in keyed_dispositions:
@@ -238,6 +281,7 @@ def parse_args() -> argparse.Namespace:
         command.add_argument("--manifest", type=Path, required=True)
         command.add_argument("--audit", type=Path)
         if name == "init":
+            command.add_argument("--evidence", type=Path, help="Evidence map used only to mark slides that need full-resolution inspection")
             command.add_argument("--force", action="store_true")
         else:
             command.add_argument("--out", type=Path, required=True)

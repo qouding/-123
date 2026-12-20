@@ -56,6 +56,7 @@ contact sheet 用于整册筛查，密集页和 warning 页仍需打开单页 PN
 - 渲染失败：不得让旧 PDF 被当作当前成功产物；恢复后重跑渲染和保真诊断。
 - PDF 文本缺失：以当前 PPTX/PDF 哈希核对；旧 PDF 不含新文本时必须进入 `render_text_not_found` disposition 通道，不能静默通过。
 - 字体替换：用 `fc-match` 和 `pdffonts` 核实请求、解析和实际字体，再检查当前 PNG 的字形和换行。
+- 看图范围：初始化清单把含图/表/图表或有当前 warning 的页标为 `full_png_required`，其余页为 `contact_sheet_permitted_if_legible`；联系表上看不清任何文字时仍须打开单页 PNG。同一 warning 码可用一条带 `slides` 列表的 disposition 覆盖多页，但每页仍需自己的 reviewed 记录。
 - 文字与背景同色（`render_text_color_matches_background`）：常见于深色封面继承了母版的深色标题样式。用页面 `title_color`/`subtitle_color` 显式指定颜色后重建，并重新看图；该诊断只比较文本框内的主色，渐变或图片背景仍以看图为准。
 - 图片丢失：检查源路径、包内 media、格式和 LibreOffice 支持性；转换格式须保留 provenance。
 - 特殊对象损坏：保留原对象并记录限制，或按任务许可构建有据等效对象；不要无记录地光栅化整页。
