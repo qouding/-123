@@ -26,6 +26,38 @@ def artifact_record(root: Path, relative: str) -> dict[str, Any]:
     return record
 
 
+def parse_time(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def elapsed_seconds(start: Any, end: Any) -> float | None:
+    first, second = parse_time(start), parse_time(end)
+    if first is None or second is None:
+        return None
+    return round(max(0.0, (second - first).total_seconds()), 3)
+
+
+def efficiency_record(run_record: dict[str, Any], finalized_at: str) -> dict[str, Any]:
+    changes = run_record.get("change_records", [])
+    changed_slides = sorted({int(item[key]) for item in changes for key in ("slide", "slide_number") if isinstance(item.get(key), int) and not isinstance(item.get(key), bool)})
+    return {
+        "started_at_utc": run_record.get("started_at_utc"),
+        "first_deck_generated_at_utc": run_record.get("first_deck_generated_at_utc"),
+        "seconds_to_first_deck": elapsed_seconds(run_record.get("started_at_utc"), run_record.get("first_deck_generated_at_utc")),
+        "total_runtime_seconds": elapsed_seconds(run_record.get("started_at_utc"), finalized_at),
+        "pages_with_recorded_changes": changed_slides,
+        "recorded_changed_page_count": len(changed_slides),
+        "deck_build_event_count": len(run_record.get("deck_build_events", [])),
+        "measurement_scope": "Automatic run timestamps and recorded edit pages; changed pages are not assumed to be human corrections.",
+    }
+
+
 def standard_values(case_id: str, status: str, artifacts: dict[str, Any], sources: list[Any], uncertainties: list[str], changes: list[Any], verification: dict[str, Any]) -> dict[str, Any]:
     pptx = artifacts["presentation"]["path"]
     pdf = artifacts["pdf"]["path"]
@@ -163,6 +195,8 @@ def main() -> int:
     else:
         status = args.status
     uncertainties = list(dict.fromkeys(str(item) for item in uncertainties if str(item).strip()))
+    finalized_at = datetime.now(timezone.utc).isoformat()
+    efficiency = efficiency_record(run_record, finalized_at)
     verification = {
         "technical_status": render.get("technical_status", "not_run"),
         "visual_inspection": render.get("visual_inspection", {"status": "not_performed"}),
@@ -171,10 +205,12 @@ def main() -> int:
         "pptx_reopened": artifacts["presentation"]["exists"],
         "pdf_pages": render.get("pdf_page_count"),
         "rendered_png_count": len(previews),
+        "efficiency_record": efficiency,
     }
     sources = evidence.get("source_documents", run_record.get("input_files", []))
     changes = run_record.get("change_records", [])
     values = standard_values(case_id, status, artifacts, sources, uncertainties, changes, verification)
+    values["efficiency_record"] = efficiency
     contract = case.get("output_contract", {}) if isinstance(case, dict) else {}
     if isinstance(contract, dict) and "properties" in contract:
         result = fill_schema(contract, values)
@@ -186,11 +222,11 @@ def main() -> int:
         result = {}
     # Add standard fields without deleting or renaming any original contract field.
     for key, value in values.items():
-        if key not in result and key in {"case_id", "status", "main_result", "artifacts", "sources", "uncertainties", "change_records", "verification"}:
+        if key not in result and key in {"case_id", "status", "main_result", "artifacts", "sources", "uncertainties", "change_records", "verification", "efficiency_record"}:
             result[key] = copy.deepcopy(value)
     result["case_id"] = case_id
     result["status"] = status
-    result["finalized_at_utc"] = datetime.now(timezone.utc).isoformat()
+    result["finalized_at_utc"] = finalized_at
     dump_json(root / "result.json", result)
     print(f"Wrote {root / 'result.json'}; status={status}; uncertainties={len(uncertainties)}")
     for reason in auto_reasons:

@@ -85,7 +85,7 @@ python3 "$SKILL_DIR/scripts/finalize_result.py" \
   --case /input/case.json --output-dir /app/output --status complete
 ```
 
-The finalizer forces `partial` if required artifacts, real renders, visual inspection, or the scientific audit are missing.
+The finalizer forces `partial` if required artifacts, real renders, visual inspection, or the scientific audit are missing. Its `efficiency_record` reports first-deck timestamp/time, total runtime, build events, and recorded edit pages. These are measured run values; edited pages are not mislabeled as human corrections.
 
 ## Outputs
 
@@ -97,7 +97,7 @@ The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/sl
 python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
 ```
 
-The 25-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, and negative audits. It does not view images or assess scientific correctness.
+The 28-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, negative audits, and measured efficiency fields. It does not view images or assess scientific correctness.
 
 ## Scope and limitations
 

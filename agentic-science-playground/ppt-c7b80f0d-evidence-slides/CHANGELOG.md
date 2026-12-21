@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-12-21
+
+- Preserved the science-first path that improved the official score from 65.3333/66.3333 to 71.6667; no new mandatory tool stages were added.
+- Added paper-type evidence hierarchies for experimental, theory/method, and review papers.
+- Added a per-slide release contract: supported takeaway title, one primary visual, at most three concise supports, and two-to-four spoken note sentences.
+- Added automatic first-deck and total-runtime records, build events, and actual edited-page reporting in `efficiency_record` without relabeling them as human corrections.
+- Limited optional-helper debugging to 60 seconds before using an available alternative or an honest partial result.
+- Expanded the synthetic regression suite to 28 checks; all passed after correcting the test's expected edited-page set to include the deleted third slide.
+
 ## 1.2.0 — 2026-12-14
 
 - Refocused the Skill on one measurable problem: preserving page-level claim–evidence alignment during paper-to-talk restructuring.

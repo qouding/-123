@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image
@@ -97,6 +98,7 @@ def main() -> int:
     checks: dict[str, bool] = {}
     try:
         # A contract-valid result must exist before paper interpretation or deck generation.
+        dump_json(root / "run_record.json", {"case_id": "synthetic-interface-example", "started_at_utc": datetime.now(timezone.utc).isoformat(), "uncertainties": [], "change_records": []})
         run([sys.executable, str(scripts / "finalize_result.py"), "--case", str(examples / "case.example.json"), "--output-dir", str(root), "--status", "partial", "--uncertainty", "Synthetic initialization; artifacts pending"])
         early = load_json(root / "result.json")
         checks["early_partial_result_created"] = early["status"] == "partial"
@@ -118,12 +120,17 @@ def main() -> int:
             checks["two_real_png_renders"] = len(list((root / "rendered").glob("slide-*.png"))) == 2
         else:
             dump_json(root / "render_report.json", {"technical_status": "not_run", "visual_inspection": {"status": "not_performed"}})
-        dump_json(root / "run_record.json", {"case_id": "synthetic-interface-example", "uncertainties": [], "change_records": [{"operation": "synthetic_self_test", "detail": "Software-only test; no scientific or visual approval asserted."}]})
+        current_record = load_json(root / "run_record.json")
+        current_record.setdefault("change_records", []).append({"operation": "synthetic_self_test", "detail": "Software-only test; no scientific or visual approval asserted."})
+        dump_json(root / "run_record.json", current_record)
         run([sys.executable, str(scripts / "finalize_result.py"), "--case", str(examples / "case.example.json"), "--output-dir", str(root), "--status", "complete"])
         result = load_json(root / "result.json")
         checks["unaudited_complete_downgrades_to_partial"] = result["status"] == "partial"
         checks["custom_contract_field_preserved"] = result.get("custom_required_field") == "preserve-this-example-value"
         checks["contract_presentation_populated"] = result.get("presentation") == "presentation.pptx"
+        checks["first_deck_timestamp_recorded"] = bool(load_json(root / "run_record.json").get("first_deck_generated_at_utc"))
+        efficiency = result.get("efficiency_record", {})
+        checks["efficiency_runtime_record_computed"] = efficiency.get("seconds_to_first_deck") is not None and efficiency.get("total_runtime_seconds") is not None and efficiency.get("deck_build_event_count", 0) >= 1
 
         # Local starting-deck editing, including cross-run text and image geometry.
         fixture, fixture_data = create_edit_fixture(root)
@@ -212,6 +219,13 @@ def main() -> int:
         negative = subprocess.run([sys.executable, str(scripts / "evidence_audit.py"), "--evidence", str(audit_dir / "evidence_map.json"), "--index", "audit-paper=" + str(source_index_dir / "source_index.json"), "--deck", str(negative_path), "--out", str(audit_dir / "negative_audit.json")], capture_output=True, text=True, timeout=60)
         negative_report = load_json(audit_dir / "negative_audit.json")
         checks["evidence_audit_rejects_unsupported_number"] = negative.returncode == 1 and negative_report["slides"][0]["unsupported_visible_numbers"] == ["3.0"]
+
+        current_record = load_json(root / "run_record.json")
+        current_record.setdefault("change_records", []).extend(edit_data["change_records"])
+        dump_json(root / "run_record.json", current_record)
+        run([sys.executable, str(scripts / "finalize_result.py"), "--case", str(examples / "case.example.json"), "--output-dir", str(root), "--status", "complete"])
+        final_efficiency = load_json(root / "result.json").get("efficiency_record", {})
+        checks["efficiency_changed_pages_recorded"] = final_efficiency.get("recorded_changed_page_count") == 3 and final_efficiency.get("pages_with_recorded_changes") == [1, 2, 3]
         report = {
             "test_type": "synthetic_software_regression_only",
             "root": str(root),

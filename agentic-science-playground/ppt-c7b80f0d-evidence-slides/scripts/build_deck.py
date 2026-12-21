@@ -457,6 +457,24 @@ def main() -> int:
     validation["pptx_sha256"] = sha256_file(output)
     validation["generated_at_utc"] = datetime.now(timezone.utc).isoformat()
     dump_json(output.parent / "build_report.json", validation)
+    run_record_path = output.parent / "run_record.json"
+    if run_record_path.is_file():
+        run_record = load_json(run_record_path)
+        run_record.setdefault("first_deck_generated_at_utc", validation["generated_at_utc"])
+        run_record.setdefault("deck_build_events", []).append({
+            "timestamp_utc": validation["generated_at_utc"],
+            "slide_count": len(reopened.slides),
+            "mode": args.mode,
+            "pptx_sha256": validation["pptx_sha256"],
+        })
+        run_record.setdefault("change_records", []).append({
+            "operation": "build_deck",
+            "timestamp_utc": validation["generated_at_utc"],
+            "slide_count": len(reopened.slides),
+            "mode": args.mode,
+            "pptx_sha256": validation["pptx_sha256"],
+        })
+        dump_json(run_record_path, run_record)
     print(f"Wrote {output} with {len(reopened.slides)} slides and {validation['evidence_count']} evidence entries")
     return 0
 

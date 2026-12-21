@@ -14,6 +14,14 @@ Tests below are local synthetic software tests performed during development. The
 
 Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
 
+## Version 1.3.0 measured iteration
+
+The task statement and scoring rubric were downloaded again on 2026-12-21. Final platform records show 66.3333 for attempt 160134, 65.3333 for 160732, and 71.6667 for 160892. All three completed with zero Harbor errors and remained partial. The 5.3334-point increase over the initial version supports retaining the focused scientific path; no per-dimension breakdown or case-specific causal attribution is available.
+
+This revision adds paper-type evidence selection, a per-slide release contract, bounded optional-helper debugging, and automatic `efficiency_record` values. The record includes first-deck generation timestamp/time, total runtime, build events, and actual edited slide numbers. It explicitly does not equate edited pages with human correction pages.
+
+The regression suite now contains 28 checks. The first run passed 27 and exposed an incorrect test expectation: edit operations touched slides 1, 2, and 3, while the new assertion expected only slides 1 and 2. The assertion was corrected to the actual operation set; the statistical implementation was not changed. The rerun passed all 28 checks, including three new checks for first-deck timestamps, elapsed-time records, and changed-page reporting. No new platform score is available yet.
+
 ## Version 1.2.0 focused-path revision
 
 The Skill was narrowed to claim–evidence alignment and no longer requires all-reference reading or all-tools execution. Comparing the previous submitted `outputs/SKILL.md` with this version, character count decreased from 14,411 to 10,360 (28.1%). The runtime script interfaces were unchanged.
