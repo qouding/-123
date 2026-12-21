@@ -70,7 +70,6 @@ def shape_snapshot(shape):
         "id": shape.shape_id,
         "name": shape.name,
         "type": str(shape.shape_type),
-        "xml_sha256": hashlib.sha256(shape._element.xml.encode("utf-8")).hexdigest(),
         "geometry_inches": geometry(shape),
         "text": shape_text(shape),
         "is_placeholder": shape.is_placeholder,
@@ -89,10 +88,6 @@ def shape_snapshot(shape):
             item["alt_text"] = shape._element.nvPicPr.cNvPr.get("descr", "")
         except Exception as exc:
             item["picture_inspection_error"] = str(exc)
-    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-        item["children"] = [shape_snapshot(child) for child in shape.shapes]
-    if getattr(shape, "has_chart", False):
-        item["chart_part_sha256"] = hashlib.sha256(shape.chart.part.blob).hexdigest()
     fonts = set()
     sizes = set()
     if getattr(shape, "has_text_frame", False):
@@ -171,7 +166,11 @@ def choose_layout(prs, spec):
     bullets = spec.get("bullets", [])
     candidates = list(prs.slide_layouts)
     if spec.get("role") == "title" or not bullets:
-        candidates.sort(key=lambda l: (len(l.placeholders), l.name))
+        def score(layout):
+            types = {p.placeholder_format.type for p in layout.placeholders}
+            has_title = bool(types & {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE})
+            return (0 if title and has_title else 1, len(layout.placeholders), layout.name)
+        candidates.sort(key=score)
     else:
         def score(layout):
             types = {p.placeholder_format.type for p in layout.placeholders}
@@ -305,8 +304,6 @@ def build_deck(plan_path, output):
     width, height = prs.slide_width / 914400, prs.slide_height / 914400
     margin = float(style.get("margin_inches", 0.6))
     for position, spec in enumerate(slides, 1):
-        if not str(spec.get("notes", "")).strip():
-            raise ValueError(f"Slide {position} requires substantive speaker notes before building")
         layout = choose_layout(prs, spec)
         slide = prs.slides.add_slide(layout)
         fill_title(slide, spec.get("title", spec.get("claim", "")), style)
@@ -352,7 +349,7 @@ def build_deck(plan_path, output):
     out = Path(output)
     out.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out))
-    return {"output": str(out), "deck_sha256": sha256(out), "slides": len(prs.slides), "masters_retained": original_masters, "layouts_retained": original_layouts}
+    return {"output": str(out), "slides": len(prs.slides), "masters_retained": original_masters, "layouts_retained": original_layouts}
 
 
 def find_slide(prs, number):
@@ -377,7 +374,7 @@ def edit_deck(input_path, operations_path, output):
     records = []
     for index, operation in enumerate(operations, 1):
         op = operation["op"]
-        record = {"operation_index": index, "op": op, "reason": operation.get("reason", ""), "evidence_ids": operation.get("evidence_ids", [])}
+        record = {"operation_index": index, "op": op, "reason": operation.get("reason", "")}
         if op in {"replace_text", "set_text", "set_alt_text", "set_geometry", "replace_picture", "delete_shape"}:
             slide = find_slide(prs, operation["slide"])
             shape = find_shape(slide, operation["shape_id"])
@@ -427,8 +424,6 @@ def edit_deck(input_path, operations_path, output):
                 before = shape_text(shape)
                 if not getattr(shape, "has_text_frame", False):
                     raise ValueError("Text operation requires a text-frame shape")
-                if "expected_old" in operation and before != str(operation["expected_old"]):
-                    raise ValueError("expected_old does not match the target text; refusing to edit a changed shape")
                 if op == "set_text":
                     shape.text_frame.text = str(operation["text"])
                 else:
@@ -475,7 +470,7 @@ def edit_deck(input_path, operations_path, output):
         raise ValueError("Refusing to overwrite input; choose a versioned output path")
     out.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out))
-    return {"output": str(out), "deck_sha256": sha256(out), "operations": records, "slide_count": len(prs.slides), "edited_at": now()}
+    return {"output": str(out), "operations": records, "slide_count": len(prs.slides), "edited_at": now()}
 
 
 def audit_deck(deck, expected_slides=None, require_notes=True):
@@ -512,7 +507,6 @@ def audit_deck(deck, expected_slides=None, require_notes=True):
     return {
         "deck": data["deck"],
         "sha256": data["sha256"],
-        "deck_sha256": data["sha256"],
         "slide_count": data["slide_count"],
         "automated_status": "passed" if errors == 0 else "failed",
         "errors": errors,

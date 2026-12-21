@@ -62,7 +62,7 @@ All paths below are runtime paths, not Skill-submission files. Keep the original
 }
 ```
 
-Optional bullet objects have `text` and `level`. Visual `box_inches` is `[x, y, width, height]`; the builder contains the image within that box without cropping. Omit explicit font/color values when the template should inherit them. For an existing deck, do not use `build`; use local edit operations.
+Optional bullet objects have `text` and `level`. Visual `box_inches` is `[x, y, width, height]`; the builder contains the image within that box without cropping. Relative template/visual paths resolve relative to the plan JSON; relative operation image paths resolve relative to the operations JSON. Omit explicit font/color values when the template should inherit them. For an existing deck, do not use `build`; use local edit operations.
 
 When `--deck` is used, the evidence audit also checks numeric tokens in actual visible slide text. Footer/date/slide-number placeholders are excluded automatically. Use a slide-level `numeric_exclusions` array only for a documented structural number that is not a scientific claim; derived values are allowed only through their linked `derived` evidence record. For other verified false positives, pass `--review numeric_review.json` with explicit dispositions:
 
@@ -97,7 +97,7 @@ Use one record for each independently checkable scientific claim or visual. `quo
 }
 ```
 
-Allowed `transform` values are `verbatim`, `compressed`, `translated`, `original_figure`, and `derived`. For `derived`, set `derivation` to an object with `expression`, `inputs` (including source IDs and units), and `rounding`. If a quote crosses a page boundary, split it into separate records rather than inventing a locator. A translated visible claim still needs the original-language quote. Evidence IDs must be globally unique and linked to the same slide in the plan. Figure/table/visual records need a nonempty `locator`; an optional `asset_path` is resolved relative to `evidence_map.json` and, when supplied, must exist and is hashed into the audit.
+Allowed `transform` values are `verbatim`, `compressed`, `translated`, `original_figure`, and `derived`. For `derived`, set `derivation` to an object with `expression`, `inputs` (including source IDs and units), and `rounding`. If a quote crosses a page boundary, split it into separate records rather than inventing a locator. A translated visible claim still needs the original-language quote.
 
 For title/closing slides with no scientific claim, set `evidence_required: false` in the plan. A closing slide that repeats results must link the corresponding evidence again.
 
@@ -132,7 +132,7 @@ Operations run in order and slide numbers refer to the deck state at that step. 
 }
 ```
 
-`set_text` replaces an entire shape's text and requires a formatting review. Both text operations accept `expected_old`; the edit stops if the current whole-shape text differs. Add `evidence_ids` to scientific operations for the edit report. Relative template, picture, and operation paths resolve relative to their plan/operations JSON. `delete_slide` requires `slide`; `delete_shape` requires `slide` and `shape_id`. `set_geometry` takes `[x,y,width,height]` in inches. `replace_picture` retains the picture shape ID, resets old cropping, and contains the new image within the previous frame; inspect the rendered aspect ratio and caption. `add_picture` creates a separate editable picture and optional caption/source. The tool refuses in-place input overwrite. For native charts/tables or complex grouped-object changes, use a scoped `python-pptx` script and record equivalent before/after information.
+`set_text` replaces an entire shape's text and requires a formatting review. `delete_slide` requires `slide`; `delete_shape` requires `slide` and `shape_id`. `set_geometry` takes `[x,y,width,height]` in inches. `replace_picture` retains the picture shape ID, resets old cropping, and contains the new image within the previous frame; inspect the rendered aspect ratio and caption. `add_picture` creates a separate editable picture and optional caption/source. The tool refuses in-place input overwrite. For native charts/tables or complex grouped-object changes, use a scoped `python-pptx` script and record equivalent before/after information.
 
 ## `change_log.json`
 
@@ -170,8 +170,6 @@ This is a human/agent visual inspection record; scripts must not auto-populate `
 ```json
 {
   "status": "passed",
-  "deck_sha256": "SHA-256 of the exact final PPTX reviewed",
-  "source_comparison_completed": true,
   "contact_sheet": "/app/output/contact_sheet.png",
   "checks_performed": ["overflow", "overlap", "font", "figure_crop", "caption", "footer", "contrast"],
   "slides": [
@@ -188,7 +186,7 @@ This is a human/agent visual inspection record; scripts must not auto-populate `
 }
 ```
 
-Use `partial` for the overall status when a slide could not be rendered or inspected. Record each real issue and the version in which it was fixed; do not mark resolved solely because a structural audit passes. The `slides` array must be ordered and cover exactly `1..N`; the hash and source-comparison fields bind the record to the same final deck used by evidence and render audits.
+Use `partial` for the overall status when a slide could not be rendered or inspected. Record each real issue and the version in which it was fixed; do not mark resolved solely because a structural audit passes.
 
 ## `result.json`
 
@@ -219,4 +217,4 @@ Preserve every original `output_contract` field, then use the following portable
 }
 ```
 
-Initialize with `partial`, valid empty values/containers, and pending stages; do not declare nonexistent artifacts or use type-invalid placeholders. Add each real path when its artifact exists. Do not set `template_preserved`, `notes_complete`, or `status` from intention; derive them from actual files and checks. `package_audit.json` is created after final `result.json`, so update the result only if its path or status changes, then rerun the audit. Final deck, evidence, render, and visual reports must carry the same `deck_sha256`.
+Initialize with `partial`, every original contract field in its declared type, valid empty values/containers, and pending stages. Add artifact paths only after the files exist. Do not set `template_preserved`, `notes_complete`, or `status` from intention; derive them from actual files and checks. `package_audit.json` is created after `result.json`, so update the result only if its path or status changes, then rerun the audit.

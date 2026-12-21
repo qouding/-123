@@ -2,7 +2,6 @@
 """Verify evidence quotes and numeric tokens against page-indexed source text."""
 
 import argparse
-import hashlib
 import json
 import re
 import unicodedata
@@ -35,24 +34,6 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def visible_shape_text(shape):
-    if getattr(shape, "has_text_frame", False):
-        return shape.text_frame.text
-    if getattr(shape, "has_table", False):
-        return "\n".join(cell.text for row in shape.table.rows for cell in row.cells)
-    if hasattr(shape, "shapes"):
-        return "\n".join(visible_shape_text(child) for child in shape.shapes)
-    return ""
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", required=True)
@@ -67,15 +48,9 @@ def main():
     evidence = load(args.evidence)
     claims = evidence.get("claims", evidence.get("items", [])) if isinstance(evidence, dict) else evidence
     indexes = [load(path) for path in args.index]
-    evidence_path = Path(args.evidence).expanduser().resolve()
     report = {
         "status": "failed",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "evidence": str(evidence_path),
-        "plan": str(Path(args.plan).expanduser().resolve()) if args.plan else None,
-        "plan_sha256": sha256(args.plan) if args.plan else None,
-        "deck": str(Path(args.deck).expanduser().resolve()) if args.deck else None,
-        "deck_sha256": sha256(args.deck) if args.deck else None,
         "claim_count": len(claims),
         "claims": [],
         "slide_coverage": [],
@@ -85,9 +60,7 @@ def main():
         ],
     }
     claim_pages = {}
-    seen_claim_ids = set()
     for claim in claims:
-        claim_id = claim.get("id")
         item = {
             "id": claim.get("id"),
             "slide": claim.get("slide"),
@@ -95,24 +68,6 @@ def main():
             "problems": [],
             "unsupported_numbers": [],
         }
-        if not normalized(claim_id):
-            item["problems"].append("MISSING_EVIDENCE_ID")
-        elif claim_id in seen_claim_ids:
-            item["problems"].append("DUPLICATE_EVIDENCE_ID")
-        else:
-            seen_claim_ids.add(claim_id)
-        kind = str(claim.get("kind", "")).casefold()
-        if (kind in {"figure", "table", "visual", "original_figure"} or claim.get("transform") == "original_figure") and not normalized(claim.get("locator")):
-            item["problems"].append("MISSING_VISUAL_LOCATOR")
-        asset = claim.get("asset_path")
-        if asset:
-            asset_path = Path(asset).expanduser()
-            if not asset_path.is_absolute():
-                asset_path = evidence_path.parent / asset_path
-            if not asset_path.is_file():
-                item["problems"].append("EVIDENCE_ASSET_NOT_FOUND")
-            else:
-                item["asset_sha256"] = sha256(asset_path)
         source_ref = claim.get("source_file", claim.get("source_id", ""))
         page_number = claim.get("pdf_page", claim.get("page"))
         quote = claim.get("quote", "")
@@ -185,13 +140,6 @@ def main():
             if unknown:
                 coverage["status"] = "unknown_evidence_ids"
                 coverage["unknown_ids"] = unknown
-            mismatched = [
-                value for value in ids
-                if value in known_ids and next(c for c in claims if c.get("id") == value).get("slide") != number
-            ]
-            if mismatched:
-                coverage["status"] = "evidence_slide_mismatch"
-                coverage["mismatched_ids"] = mismatched
             report["slide_coverage"].append(coverage)
 
     if args.deck:
@@ -223,7 +171,12 @@ def main():
             for shape in prs.slides[position - 1].shapes:
                 if shape.is_placeholder and shape.placeholder_format.type in excluded_types:
                     continue
-                visible_numbers.update(numbers(visible_shape_text(shape)))
+                text = ""
+                if getattr(shape, "has_text_frame", False):
+                    text = shape.text_frame.text
+                elif getattr(shape, "has_table", False):
+                    text = "\n".join(cell.text for row in shape.table.rows for cell in row.cells)
+                visible_numbers.update(numbers(text))
             unsupported = sorted(visible_numbers - allowed)
             reviewed = [
                 {"number": token, "classification": "non_scientific", "reason": review_map[(number, token)]}

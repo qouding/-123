@@ -9,6 +9,7 @@
 
 ## Gate B — Scientific and evidence correctness
 
+- [ ] One source-bounded sentence connects research question, method/argument, main evidence and bounded conclusion; every slide has a role in that storyline.
 - [ ] Research question, method/argument, main results, and limitations reflect the source rather than a generic paper outline.
 - [ ] Each nondecorative slide has a source-linked claim; every figure has its original identifier, caption context, and PDF page.
 - [ ] Numeric values, signs, units, sample sizes, uncertainty, and comparison direction match the source. No unannounced rounding.
@@ -19,9 +20,10 @@
 ## Gate C — Narrative and communication
 
 - [ ] Slide count is exact and the sequence responds to the research question; results are not a mechanical tour of figures.
-- [ ] Each slide has one narrative role and a specific, evidence-bounded message.
+- [ ] Each slide has one narrative role and a specific, evidence-bounded message; results follow research questions rather than figure order.
+- [ ] Each result slide uses either its title or one takeaway to state the answer without duplicating the same conclusion across page elements.
 - [ ] Visible content fits the audience and duration; details needed only for oral explanation are in notes.
-- [ ] Actual PPTX notes explain the evidence, caveats, and transitions and are synchronized with visible edits.
+- [ ] Actual PPTX notes cover page purpose, explanation sequence, concrete figure/table pointers and transition, and are synchronized with visible edits.
 - [ ] A theory or review paper uses assumptions/argument/synthesis structures instead of being forced into an experimental-results template.
 
 ## Gate D — Template and edit integrity
@@ -39,8 +41,7 @@
 - [ ] Contact sheet and every full-size page were inspected; `visual_qa.json` records actual inspection.
 - [ ] Text, equations, fonts, symbols, figures, captions, and footers survive export without clipping or overlap.
 - [ ] Structural audit and package audit pass. Warnings have a disposition rather than being silently ignored.
-- [ ] Deck, evidence, render, and visual reports carry the same final `deck_sha256`; visual review covers exactly pages `1..N` and records source comparison.
-- [ ] `result.json` references existing artifacts and accurately reports remaining uncertainty. Missing explicit paths or multiple ambiguous deck candidates are not silently replaced by another file.
+- [ ] `result.json` references existing artifacts and accurately reports remaining uncertainty.
 
 ## Failure classification and recovery
 

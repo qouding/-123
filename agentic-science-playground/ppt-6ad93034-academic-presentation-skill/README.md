@@ -13,11 +13,10 @@
 - `scripts/pdf_visual.py`：渲染实际 PDF 页并按已审查坐标裁剪，保存来源与裁剪记录。
 - `scripts/deck_tool.py`：模板检查、基于模板建稿、文本/备注/图片/几何局部编辑、结构审计、逐页 diff。
 - `scripts/evidence_audit.py`：原文引句、页码、数值 token、PPT 可见数值与页级链接检查。
-- `scripts/render_deck.py`：隔离 LibreOffice 用户配置，按任务文件名导出 PDF、逐页 PNG 和联系表。
+- `scripts/render_deck.py`：隔离 LibreOffice 用户配置和每次转换目录，清理旧 PDF/PNG，按任务文件名导出真实预览和联系表。
 - `scripts/package_audit.py`：从实际结果动态发现 PPTX/PDF/预览，检查合同字段、页数和 QA 状态。
-- `tests/smoke_test.py`：可复跑的合成新建/换图/渲染/负向数值/自定义文件名/错误哈希与路径测试。
-- `SCORE_ANALYSIS.md`：三次平台得分、版本对应、评分标准对照和本轮合并依据。
-- `VALIDATION.md`：本轮真实端到端测试、负向测试及证据边界。
+- `tests/smoke_test.py`：可复跑的合成新建/换图/重复渲染/相对路径/负向数值与错误路径测试。
+- `VALIDATION.md`：最终版测试范围、实际结果和分数证据边界。
 - `references/schemas.md`：规划、证据、编辑、版本、视觉检查和结果 JSON 格式。
 - `references/quality_gates.md`：验收门槛、异常分类和公平对照要求。
 - `examples/minimal_example.md`：明确标注的最小调用示例。
@@ -55,7 +54,7 @@ python -m pip install matplotlib
 python tests/smoke_test.py --skill-dir .
 ```
 
-脚本覆盖 4:3 模板、自定义 PPTX/PDF 文件名、PDF 图区裁剪、保留 shape ID 的换图、几何编辑、真实渲染、结构/证据/diff 审计和错误数值拦截，并增加错误视觉哈希、错误显式产物路径和空备注负例。它刻意让 `visual_qa` 保持待检查；调用者应查看输出中的全尺寸 PNG 后再将视觉状态改为通过。动态合同测试在视觉待检查时只允许 `VISUAL_QA` 一项失败，防止把文件发现或导出错误隐藏为视觉问题。
+脚本覆盖 4:3 模板、自定义 PPTX/PDF 文件名、相对模板/图片路径、PDF 图区裁剪、保留 shape ID 的换图、几何编辑、真实渲染、结构/证据/diff 审计和错误数值拦截，并检查重复渲染旧页清理、空 PDF 报告和错误显式路径。它刻意让 `visual_qa` 保持待检查；调用者应查看输出中的全尺寸 PNG 后再将视觉状态改为通过。动态合同测试在视觉待检查时只允许 `VISUAL_QA` 一项失败，防止把文件发现或导出错误隐藏为视觉问题。
 
 ## 质量边界
 

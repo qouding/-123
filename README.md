@@ -7,7 +7,7 @@
 | 题目 | 目录 | 入口 | 说明 |
 |---|---|---|---|
 | 学术 PPT 模板与格式适配（ppt-710fbc72） | [`academic-ppt-template-skill/`](academic-ppt-template-skill/) | [`SKILL.md`](academic-ppt-template-skill/SKILL.md) | 真实模板继承、页级证据、研究主线、PDF 保真诊断与真实看图终审 |
-| 学术 PPT 生成与编辑（ppt-6ad93034） | [`agentic-science-playground/ppt-6ad93034-academic-presentation-skill/`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/) | [`SKILL.md`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/SKILL.md) | 高分基线合并：真实图区、局部编辑、证据与最终稿哈希闭环 |
+| 学术 PPT 生成与编辑（ppt-6ad93034） | [`agentic-science-playground/ppt-6ad93034-academic-presentation-skill/`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/) | [`SKILL.md`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/SKILL.md) | 74.6667 最高分基线：研究主线、真实图区、局部编辑与真实渲染 |
 | 科研数据清洗与处理（challenge-a0e888fa） | [`scientific-data-cleaning-skill/`](scientific-data-cleaning-skill/) | [`SKILL.md`](scientific-data-cleaning-skill/SKILL.md) | 数据清洗 |
 | 统计分析与结果解读（challenge-c0e1e220） | [`statistical-analysis-skill/`](statistical-analysis-skill/) | [`SKILL.md`](statistical-analysis-skill/SKILL.md) | 统计分析 |
 | 科研多步骤数据分析（agent-6aefb2fd） | [`scientific-data-analysis-skill/`](scientific-data-analysis-skill/) | [`SKILL.md`](scientific-data-analysis-skill/SKILL.md) | 多步骤分析 |
@@ -35,7 +35,7 @@
 
 验证记录：[`VALIDATION.md`](agentic-science-playground/ppt-6ad93034-academic-presentation-skill/VALIDATION.md)
 
-说明：以平台最高分 74.6667 版本为基线，保留真实 PDF 图区、全页数字反查、起始稿局部编辑与核心稿早交付，新增证据/视觉/渲染/结构审计的最终稿哈希闭环、严格合同与显式路径校验、超时和陈旧文件防护；附三次得分分析及真实端到端合成测试，不包含正式案例答案或平台分数承诺。
+说明：以平台最高分 74.6667 版本为唯一基线，保留真实 PDF 图区、全页数字反查、起始稿局部编辑与核心稿早交付；补强一句话研究主线、问题驱动的结果页和四拍讲稿，仅修复旧渲染文件、相对路径、空 PDF 报告和错误显式路径回退，不增加强制报告链。附真实端到端合成测试与四次实际得分边界，不包含正式案例答案或平台分数承诺。
 
 ## 科研数据清洗与处理（challenge-a0e888fa）
 

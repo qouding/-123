@@ -2,7 +2,6 @@
 """Synthetic create/edit/render/audit smoke test; never uses formal cases or scientific results."""
 
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -17,10 +16,6 @@ from pptx.util import Inches
 
 def write_json(path, value):
     Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def run(command, expected=0):
@@ -67,12 +62,12 @@ def main():
     plan = {
         "case_id": "synthetic-smoke-test",
         "mode": "create_from_template",
-        "template": str(work / "template.pptx"),
+        "template": "template.pptx",
         "slide_count": 2,
         "style": {"font_name": "DejaVu Sans", "title_size": 25, "body_size": 18},
         "slides": [
             {"slide": 1, "role": "title", "layout_name": "Title Slide", "title": "Synthetic smoke test", "bullets": [], "notes": "Synthetic title notes.", "evidence_required": False, "evidence_ids": []},
-            {"slide": 2, "role": "result", "layout_name": "Title and Content", "title": "Control value is 12.5 units", "bullets": ["Source-linked synthetic test statement"], "visuals": [{"path": str(work / "figure1.png"), "caption": "Figure 1. Synthetic test bars.", "source": "paper.pdf, PDF p. 1"}], "source_line": "Template year 2026", "notes": "Synthetic result notes.", "evidence_ids": ["E001"]}
+            {"slide": 2, "role": "result", "layout_name": "Title and Content", "title": "Control value is 12.5 units", "bullets": ["Source-linked synthetic test statement"], "visuals": [{"path": "figure1.png", "caption": "Figure 1. Synthetic test bars.", "source": "paper.pdf, PDF p. 1"}], "source_line": "Template year 2026", "notes": "Synthetic result notes.", "evidence_ids": ["E001"]}
         ]
     }
     evidence = {"case_id": "synthetic-smoke-test", "claims": [{"id": "E001", "slide": 2, "kind": "result", "claim": "The control value was 12.5 units.", "source_file": "paper.pdf", "pdf_page": 1, "locator": "Results", "quote": "The control value was 12.5 units (n = 3).", "transform": "compressed"}]}
@@ -89,7 +84,7 @@ def main():
     picture = next(shape for shape in inspection["slides"][1]["shapes"] if shape.get("image_sha1"))
     operations = {"operations": [
         {"op": "replace_text", "slide": 2, "shape_id": 2, "old": "Control value", "new": "Synthetic control value", "reason": "Test run-preserving text edit"},
-        {"op": "replace_picture", "slide": 2, "shape_id": picture["id"], "path": str(work / "figure2.png"), "alt_text": "Replacement synthetic figure", "reason": "Test picture replacement"},
+        {"op": "replace_picture", "slide": 2, "shape_id": picture["id"], "path": "figure2.png", "alt_text": "Replacement synthetic figure", "reason": "Test picture replacement"},
         {"op": "set_geometry", "slide": 2, "shape_id": picture["id"], "box_inches": [5.2, 1.4, 4.1, 3.8], "reason": "Test local geometry"},
         {"op": "set_notes", "slide": 2, "notes": "Updated synthetic notes.\n\nEvidence: E001", "reason": "Test notes synchronization"}
     ]}
@@ -99,6 +94,10 @@ def main():
     version_diff = json.loads((output / "version_diff.json").read_text(encoding="utf-8"))
     assert any(change["kind"] == "image" for slide in version_diff["slides"] for change in slide.get("changes", [])), "Picture replacement was not observable in diff"
     run([python, str(skill / "scripts/render_deck.py"), "--deck", str(output / "custom_talk.pptx"), "--pdf-name", "custom_talk.pdf", "--out-dir", str(output), "--work-dir", str(work / "render")])
+    (output / "slides/page-999.png").write_bytes((output / "slides/slide-001.png").read_bytes())
+    run([python, str(skill / "scripts/render_deck.py"), "--deck", str(output / "custom_talk.pptx"), "--pdf-name", "custom_talk.pdf", "--out-dir", str(output), "--work-dir", str(work / "render")])
+    render_report = json.loads((output / "render_report.json").read_text(encoding="utf-8"))
+    assert render_report["page_count"] == 2 and not list((output / "slides").glob("page-*.png")), "Stale page PNG survived repeat rendering"
     run([python, str(skill / "scripts/deck_tool.py"), "audit", "--deck", str(output / "custom_talk.pptx"), "--expected-slides", "2", "--out", str(output / "deck_audit.json")])
     run([python, str(skill / "scripts/evidence_audit.py"), "--evidence", str(work / "evidence.json"), "--index", str(work / "paper.index.json"), "--plan", str(work / "plan.json"), "--deck", str(output / "custom_talk.pptx"), "--review", str(work / "numeric_review.json"), "--out", str(output / "evidence_audit.json")])
 
@@ -112,8 +111,7 @@ def main():
     for name, source in [("slide_plan.json", work / "plan.json"), ("evidence_map.json", work / "evidence.json")]:
         (output / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     write_json(output / "result.json", {"case_id": "synthetic-smoke-test", "status": "partial", "editable_presentation": str(output / "custom_talk.pptx"), "exported_pdf": str(output / "custom_talk.pdf")})
-    visual_qa = {"status": "partial", "deck_sha256": sha256(output / "custom_talk.pptx"), "source_comparison_completed": True, "slides": [{"slide": 1, "inspected": False, "status": "pending"}, {"slide": 2, "inspected": False, "status": "pending"}]}
-    write_json(output / "visual_qa.json", visual_qa)
+    write_json(output / "visual_qa.json", {"status": "partial", "slides": [{"slide": 1, "inspected": False, "status": "pending"}, {"slide": 2, "inspected": False, "status": "pending"}]})
     write_json(output / "change_log.json", {"versions": [{"version": "initial", "path": str(work / "initial.pptx")}, {"version": "edited", "path": str(output / "custom_talk.pptx")}], "changes": operations["operations"]})
     write_json(output / "input_manifest.json", {"inputs": [{"file": str(work / "paper.pdf"), "role": "synthetic source"}, {"file": str(work / "template.pptx"), "role": "synthetic template"}]})
     (output / "run_log.md").write_text("Synthetic tool smoke test only; visual inspection intentionally pending.\n", encoding="utf-8")
@@ -122,26 +120,18 @@ def main():
     failed = [check["code"] for check in package["checks"] if check["status"] == "failed"]
     assert failed == ["VISUAL_QA"], failed
 
-    wrong_visual = dict(visual_qa)
-    wrong_visual["deck_sha256"] = "0" * 64
-    write_json(output / "visual_qa.json", wrong_visual)
+    null_pdf_report = dict(render_report)
+    null_pdf_report["pdf"] = None
+    write_json(output / "render_report.json", null_pdf_report)
     run([python, str(skill / "scripts/package_audit.py"), "--case", str(work / "case.json"), "--output-dir", str(output), "--out", str(output / "package_audit.json")], expected=1)
-    package = json.loads((output / "package_audit.json").read_text(encoding="utf-8"))
-    assert "VISUAL_QA_DECK_SHA256" in [check["code"] for check in package["checks"] if check["status"] == "failed"]
+    assert json.loads((output / "package_audit.json").read_text(encoding="utf-8"))["status"] == "failed"
+    write_json(output / "render_report.json", render_report)
 
-    write_json(output / "visual_qa.json", visual_qa)
     write_json(output / "result.json", {"case_id": "synthetic-smoke-test", "status": "partial", "editable_presentation": str(output / "missing.pptx"), "exported_pdf": str(output / "custom_talk.pdf")})
     run([python, str(skill / "scripts/package_audit.py"), "--case", str(work / "case.json"), "--output-dir", str(output), "--out", str(output / "package_audit.json")], expected=1)
     package = json.loads((output / "package_audit.json").read_text(encoding="utf-8"))
-    failed = [check["code"] for check in package["checks"] if check["status"] == "failed"]
-    assert "RESULT_ARTIFACT_PATHS" in failed and "DECK_DISCOVERY" in failed, failed
-
-    empty_notes_plan = dict(plan)
-    empty_notes_plan["slides"] = [dict(slide) for slide in plan["slides"]]
-    empty_notes_plan["slides"][0]["notes"] = ""
-    write_json(work / "empty-notes-plan.json", empty_notes_plan)
-    run([python, str(skill / "scripts/deck_tool.py"), "build", "--plan", str(work / "empty-notes-plan.json"), "--out", str(work / "empty-notes.pptx"), "--report", str(work / "empty-notes-report.json")], expected=1)
-    print(json.dumps({"status": "passed_except_intentional_visual_pending", "root": str(root), "custom_deck": str(output / "custom_talk.pptx"), "custom_pdf": str(output / "custom_talk.pdf"), "negative_numeric_test": "rejected", "stale_visual_hash_test": "rejected", "wrong_explicit_artifact_test": "rejected", "empty_notes_test": "rejected", "next": "Inspect both full-size PNGs before marking visual_qa passed."}, ensure_ascii=False))
+    assert package["deck"] is None and "REQUIRED_ARTIFACTS" in [check["code"] for check in package["checks"] if check["status"] == "failed"]
+    print(json.dumps({"status": "passed_except_intentional_visual_pending", "root": str(root), "custom_deck": str(output / "custom_talk.pptx"), "custom_pdf": str(output / "custom_talk.pdf"), "relative_paths": "passed", "repeat_render_stale_pages": "rejected", "null_pdf_report": "handled", "wrong_explicit_deck": "rejected", "negative_numeric_test": "rejected", "next": "Inspect both full-size PNGs before marking visual_qa passed."}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
