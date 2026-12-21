@@ -58,6 +58,24 @@ def efficiency_record(run_record: dict[str, Any], finalized_at: str) -> dict[str
     }
 
 
+def parse_pages(value: str) -> list[int]:
+    pages: set[int] = set()
+    for part in value.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if "-" in item:
+            start, end = (int(number.strip()) for number in item.split("-", 1))
+            if end < start:
+                raise ValueError(f"Descending page range: {item}")
+            pages.update(range(start, end + 1))
+        else:
+            pages.add(int(item))
+    if not pages or min(pages) < 1:
+        raise ValueError("At least one positive page number is required")
+    return sorted(pages)
+
+
 def standard_values(case_id: str, status: str, artifacts: dict[str, Any], sources: list[Any], uncertainties: list[str], changes: list[Any], verification: dict[str, Any]) -> dict[str, Any]:
     pptx = artifacts["presentation"]["path"]
     pdf = artifacts["pdf"]["path"]
@@ -150,6 +168,9 @@ def main() -> int:
     parser.add_argument("--pptx", default="presentation.pptx")
     parser.add_argument("--pdf", default="presentation.pdf")
     parser.add_argument("--uncertainty", action="append", default=[])
+    parser.add_argument("--visual-inspected-pages", type=parse_pages, default=[], help="Pages actually viewed, e.g. 1-12 or 1,2,4; records an explicit visual attestation")
+    parser.add_argument("--scientific-audited-pages", type=parse_pages, default=[], help="Pages actually compared with sources; records an explicit scientific attestation")
+    parser.add_argument("--review-note", default="", help="Short factual note attached to explicit review attestations")
     args = parser.parse_args()
     root = Path(args.output_dir).resolve()
     case = load_json(args.case) if Path(args.case).is_file() else {}
@@ -157,6 +178,28 @@ def main() -> int:
     evidence = load_json(root / "evidence_map.json") if (root / "evidence_map.json").is_file() else {}
     run_record = load_json(root / "run_record.json") if (root / "run_record.json").is_file() else {}
     render = load_json(root / "render_report.json") if (root / "render_report.json").is_file() else {}
+    if args.visual_inspected_pages:
+        previous = render.get("visual_inspection", {})
+        render["visual_inspection"] = {
+            **previous,
+            "status": "passed",
+            "inspected_pages": args.visual_inspected_pages,
+            "attestation": "Agent explicitly reported that these pages were visually inspected",
+        }
+        if args.review_note:
+            render["visual_inspection"]["note"] = args.review_note
+        dump_json(root / "render_report.json", render)
+    if args.scientific_audited_pages:
+        previous = run_record.get("scientific_audit", {})
+        run_record["scientific_audit"] = {
+            **previous,
+            "status": "passed",
+            "checked_slides": args.scientific_audited_pages,
+            "attestation": "Agent explicitly reported that these slides were compared with their sources",
+        }
+        if args.review_note:
+            run_record["scientific_audit"]["note"] = args.review_note
+        dump_json(root / "run_record.json", run_record)
     png_dir = root / "rendered"
     previews = sorted(str(path.relative_to(root)) for path in png_dir.glob("slide-*.png")) if png_dir.is_dir() else []
     artifacts = {
@@ -171,6 +214,18 @@ def main() -> int:
     }
     uncertainties = list(run_record.get("uncertainties", [])) + list(args.uncertainty)
     auto_reasons = []
+    expected_count = render.get("pdf_page_count") or evidence.get("slide_count") or len(previews)
+    try:
+        expected_count = int(expected_count)
+    except (TypeError, ValueError):
+        expected_count = 0
+    expected_pages = set(range(1, expected_count + 1)) if expected_count > 0 else set()
+    try:
+        mapped_pages = {int(number) for number in evidence.get("mapped_slide_numbers", [])}
+    except (TypeError, ValueError):
+        mapped_pages = set()
+    visual_pages = set(render.get("visual_inspection", {}).get("inspected_pages", []))
+    scientific_pages = set(run_record.get("scientific_audit", {}).get("checked_slides", []))
     if args.status == "complete":
         for key in ("presentation", "pdf", "evidence_map", "deck_spec", "render_report", "run_record"):
             if not artifacts[key]["exists"]:
@@ -183,6 +238,14 @@ def main() -> int:
             auto_reasons.append("Visual inspection is not recorded as passed")
         if run_record.get("scientific_audit", {}).get("status") != "passed":
             auto_reasons.append("Scientific claim-to-source audit is not recorded as passed")
+        if not expected_pages:
+            auto_reasons.append("Final slide count is unavailable")
+        if mapped_pages != expected_pages:
+            auto_reasons.append(f"Evidence map does not cover every final slide: expected {sorted(expected_pages)}, mapped {sorted(mapped_pages)}")
+        if render.get("visual_inspection", {}).get("status") == "passed" and visual_pages != expected_pages:
+            auto_reasons.append(f"Visual inspection does not cover every final slide: inspected {sorted(visual_pages)}")
+        if run_record.get("scientific_audit", {}).get("status") == "passed" and scientific_pages != expected_pages:
+            auto_reasons.append(f"Scientific audit does not cover every final slide: checked {sorted(scientific_pages)}")
         if artifacts["evidence_audit"]["exists"]:
             evidence_audit = load_json(root / "evidence_audit.json")
             if evidence_audit.get("status") != "passed":
@@ -205,6 +268,8 @@ def main() -> int:
         "pptx_reopened": artifacts["presentation"]["exists"],
         "pdf_pages": render.get("pdf_page_count"),
         "rendered_png_count": len(previews),
+        "expected_final_pages": sorted(expected_pages),
+        "evidence_mapped_pages": sorted(mapped_pages),
         "efficiency_record": efficiency,
     }
     sources = evidence.get("source_documents", run_record.get("input_files", []))

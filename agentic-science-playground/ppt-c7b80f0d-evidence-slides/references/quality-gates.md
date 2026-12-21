@@ -60,7 +60,7 @@ Open the contact sheet and all ambiguous/full-size pages. Inspect:
 
 Recommended minimums when the template does not dictate otherwise: body text 18 pt, captions/source labels 10–12 pt, and titles 24 pt. These are review triggers, not permission to override a required template. Never solve overflow by silently shrinking all text below legibility; shorten content, split a slide if allowed, or enlarge/rearrange the content area.
 
-After repairs, rerender and inspect again. In `render_report.json`, set `visual_inspection.status` to `passed` only after actual image viewing; otherwise use `not_performed` or `issues_remaining` and set result status accordingly. Record renderer version and any font substitutions honestly.
+After repairs, rerender and inspect again. Only after actual image viewing, record the complete inspected range with `finalize_result.py --visual-inspected-pages`; use `--scientific-audited-pages` for the source comparison. Both ranges must exactly match all final slides. Do not manually assert an unperformed review. Record renderer version and any font substitutions honestly.
 
 ## Result status
 

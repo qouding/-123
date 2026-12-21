@@ -14,6 +14,14 @@ Tests below are local synthetic software tests performed during development. The
 
 Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
 
+## Version 1.4.0 review-coverage iteration
+
+Attempt 173637 remained `evaluation_error`/`pending_review` with null final and Harbor scores. Its standalone log stated `JudgeUnavailable`; this was not treated as a valid score or a demonstrated Skill defect. A separate structural check found a valid root and frontmatter, 28 locally readable UTF-8 files, and 28 matching bundle `outputs/` files. The sole extensionless file was `LICENSE`; the verifier's reported count of 27 was not used as evidence of a missing file.
+
+The rubric was reviewed again, especially result completeness and page-level verifiability. The finalizer now accepts explicit page-range attestations for visual and scientific reviews and requires exact final-page coverage in evidence mapping, visual inspection and scientific audit. This replaces manual review-status JSON editing and emits actionable downgrade reasons.
+
+The regression suite expanded from 28 to 31 checks and all passed. New tests verify that full explicit reviews permit `complete`, incomplete visual coverage downgrades to `partial`, and incomplete evidence-map coverage downgrades to `partial`. These are synthetic interface tests, not scientific-quality measurements. No valid v1.3/v1.4 platform score is available.
+
 ## Version 1.3.0 measured iteration
 
 The task statement and scoring rubric were downloaded again on 2026-12-21. Final platform records show 66.3333 for attempt 160134, 65.3333 for 160732, and 71.6667 for 160892. All three completed with zero Harbor errors and remained partial. The 5.3334-point increase over the initial version supports retaining the focused scientific path; no per-dimension breakdown or case-specific causal attribution is available.

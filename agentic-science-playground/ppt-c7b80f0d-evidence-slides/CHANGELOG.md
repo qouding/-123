@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 — 2026-12-21
+
+- Rechecked the standalone submission root, frontmatter, UTF-8 resources and bundle contents; all 28 packaged files matched the local Skill.
+- Treated attempt 173637 as unscored `evaluation_error`/`JudgeUnavailable`, not as a scientific-quality score.
+- Added explicit `--visual-inspected-pages` and `--scientific-audited-pages` attestations to remove manual review-status JSON editing.
+- Required exact final-slide coverage in evidence mapping, visual inspection and scientific audit before `complete`; missing pages now produce actionable `partial` reasons.
+- Added expected/mapped final-page fields to the verification record.
+- Expanded the synthetic regression suite to 31 checks; all passed, including complete-review acceptance and incomplete visual/evidence coverage rejection.
+
 ## 1.3.0 — 2026-12-21
 
 - Preserved the science-first path that improved the official score from 65.3333/66.3333 to 71.6667; no new mandatory tool stages were added.

@@ -78,14 +78,15 @@ python3 "$SKILL_DIR/scripts/build_deck.py" \
 
 `target_slide` updates an existing 1-based slide; omitting it appends. Existing slides are never cleared wholesale in adapt mode. Inspect `clear_content` carefully around non-generated pictures, which are preserved because they may be required logos or source visuals.
 
-After viewing every PNG and auditing every scientific claim, update the visual/scientific audit records, copy the final spec, and run:
+After viewing every PNG and auditing every scientific claim, copy the final spec. Replace `12` with the actual final slide count and run:
 
 ```bash
 python3 "$SKILL_DIR/scripts/finalize_result.py" \
-  --case /input/case.json --output-dir /app/output --status complete
+  --case /input/case.json --output-dir /app/output --status complete \
+  --visual-inspected-pages 1-12 --scientific-audited-pages 1-12
 ```
 
-The finalizer forces `partial` if required artifacts, real renders, visual inspection, or the scientific audit are missing. Its `efficiency_record` reports first-deck timestamp/time, total runtime, build events, and recorded edit pages. These are measured run values; edited pages are not mislabeled as human corrections.
+These flags are explicit attestations of work actually performed. The finalizer forces `partial` if required artifacts or real renders are missing, or if evidence mapping, visual inspection, and scientific audit do not each cover exactly all final pages. Its `efficiency_record` reports first-deck timestamp/time, total runtime, build events, and recorded edit pages. These are measured run values; edited pages are not mislabeled as human corrections.
 
 ## Outputs
 
@@ -97,7 +98,7 @@ The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/sl
 python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
 ```
 
-The 28-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, negative audits, and measured efficiency fields. It does not view images or assess scientific correctness.
+The 31-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, negative audits, measured efficiency fields, explicit full review attestation, and incomplete visual/evidence coverage rejection. It does not view images or assess scientific correctness.
 
 ## Scope and limitations
 

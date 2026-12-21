@@ -131,6 +131,20 @@ def main() -> int:
         checks["first_deck_timestamp_recorded"] = bool(load_json(root / "run_record.json").get("first_deck_generated_at_utc"))
         efficiency = result.get("efficiency_record", {})
         checks["efficiency_runtime_record_computed"] = efficiency.get("seconds_to_first_deck") is not None and efficiency.get("total_runtime_seconds") is not None and efficiency.get("deck_build_event_count", 0) >= 1
+        if not args.skip_render:
+            review_command = [sys.executable, str(scripts / "finalize_result.py"), "--case", str(examples / "case.example.json"), "--output-dir", str(root), "--status", "complete"]
+            run(review_command + ["--visual-inspected-pages", "1-2", "--scientific-audited-pages", "1-2", "--review-note", "Synthetic interface attestation only"])
+            result = load_json(root / "result.json")
+            checks["explicit_full_reviews_enable_complete"] = result["status"] == "complete" and result["verification"]["expected_final_pages"] == [1, 2]
+            run(review_command + ["--visual-inspected-pages", "1", "--scientific-audited-pages", "1-2"])
+            checks["incomplete_visual_coverage_downgrades"] = load_json(root / "result.json")["status"] == "partial"
+            complete_mapping = load_json(root / "evidence_map.json")
+            incomplete_mapping = dict(complete_mapping)
+            incomplete_mapping["mapped_slide_numbers"] = [1]
+            dump_json(root / "evidence_map.json", incomplete_mapping)
+            run(review_command + ["--visual-inspected-pages", "1-2", "--scientific-audited-pages", "1-2"])
+            checks["incomplete_evidence_coverage_downgrades"] = load_json(root / "result.json")["status"] == "partial"
+            dump_json(root / "evidence_map.json", complete_mapping)
 
         # Local starting-deck editing, including cross-run text and image geometry.
         fixture, fixture_data = create_edit_fixture(root)
