@@ -1,39 +1,31 @@
 #!/usr/bin/env python3
-"""Inspect, generate, locally edit, snapshot, and diff editable PPTX decks.
-
-All scientific content comes from a caller-supplied JSON specification. The tool
-never invents scientific content and never overwrites a starting deck.
-"""
-from __future__ import annotations
+"""Inspect, build, locally edit, audit, and diff PPTX decks while retaining templates."""
 
 import argparse
+import copy
 import difflib
 import hashlib
 import json
+import math
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
-from pptx import Presentation
-from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
-from pptx.util import Inches, Pt
+try:
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+    from pptx.util import Inches, Pt
+except ImportError as exc:
+    raise SystemExit(f"Missing dependency: {exc}. Install requirements.txt or use the provided Office tools.")
 
 
-def now_utc() -> str:
+def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_json(path: str | Path) -> Any:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def write_json(path: str | Path, value: Any) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def sha256_file(path: str | Path) -> str:
+def sha256(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -41,552 +33,596 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def resolve_path(base: Path, value: str | None) -> Path | None:
-    if not value:
-        return None
-    path = Path(value)
-    return path.resolve() if path.is_absolute() else (base / path).resolve()
+def resolve_input_path(value, base):
+    path = Path(value).expanduser()
+    return path.resolve() if path.is_absolute() else (Path(base) / path).resolve()
 
 
-def inches(value: float) -> int:
-    return int(Inches(float(value)))
+def dump(path, data):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def shape_text(shape: Any) -> str:
-    return shape.text if getattr(shape, "has_text_frame", False) else ""
+def emu_to_inches(value):
+    return round(value / 914400, 4)
 
 
-def font_record(run: Any) -> dict[str, Any]:
-    font = run.font
+def geometry(shape):
     return {
-        "name": font.name,
-        "size_pt": round(font.size.pt, 2) if font.size is not None else None,
-        "bold": font.bold,
-        "italic": font.italic,
+        "x": emu_to_inches(shape.left),
+        "y": emu_to_inches(shape.top),
+        "w": emu_to_inches(shape.width),
+        "h": emu_to_inches(shape.height),
     }
 
 
-def shape_record(shape: Any) -> dict[str, Any]:
-    record: dict[str, Any] = {
-        "shape_id": shape.shape_id,
+def shape_text(shape):
+    if getattr(shape, "has_text_frame", False):
+        return shape.text_frame.text
+    if getattr(shape, "has_table", False):
+        return "\n".join("\t".join(cell.text for cell in row.cells) for row in shape.table.rows)
+    return ""
+
+
+def shape_snapshot(shape):
+    item = {
+        "id": shape.shape_id,
         "name": shape.name,
-        "shape_type": str(shape.shape_type),
+        "type": str(shape.shape_type),
         "xml_sha256": hashlib.sha256(shape._element.xml.encode("utf-8")).hexdigest(),
-        "box_inches": {
-            "left": round(shape.left / 914400, 4),
-            "top": round(shape.top / 914400, 4),
-            "width": round(shape.width / 914400, 4),
-            "height": round(shape.height / 914400, 4),
-        },
+        "geometry_inches": geometry(shape),
+        "text": shape_text(shape),
+        "is_placeholder": shape.is_placeholder,
     }
     if shape.is_placeholder:
-        record["placeholder_type"] = str(shape.placeholder_format.type)
-        record["placeholder_idx"] = shape.placeholder_format.idx
-    if getattr(shape, "has_text_frame", False):
-        record["text"] = shape.text
-        record["paragraphs"] = [
-            {
-                "text": paragraph.text,
-                "level": paragraph.level,
-                "runs": [{"text": run.text, "font": font_record(run)} for run in paragraph.runs],
-            }
-            for paragraph in shape.text_frame.paragraphs
-        ]
-    if getattr(shape, "has_table", False):
-        record["table"] = [[cell.text for cell in row.cells] for row in shape.table.rows]
-    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-        record["children"] = [shape_record(child) for child in shape.shapes]
-    if getattr(shape, "has_chart", False):
-        record["chart_part_sha256"] = hashlib.sha256(shape.chart.part.blob).hexdigest()
+        item["placeholder"] = {"index": shape.placeholder_format.idx, "type": str(shape.placeholder_format.type)}
     if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-        record["image_sha256"] = hashlib.sha256(shape.image.blob).hexdigest()
-        record["crop"] = {
-            "left": shape.crop_left,
-            "right": shape.crop_right,
-            "top": shape.crop_top,
-            "bottom": shape.crop_bottom,
-        }
-    return record
-
-
-def notes_text(slide: Any) -> str:
-    try:
-        frame = slide.notes_slide.notes_text_frame
-        return frame.text if frame is not None else ""
-    except (AttributeError, ValueError):
-        return ""
-
-
-def slide_record(slide: Any, number: int) -> dict[str, Any]:
-    shapes = [shape_record(shape) for shape in slide.shapes]
-    canonical = json.dumps(shapes, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return {
-        "slide": number,
-        "layout_name": slide.slide_layout.name,
-        "notes": notes_text(slide),
-        "shapes": shapes,
-        "content_sha256": hashlib.sha256(canonical).hexdigest(),
-    }
-
-
-def presentation_record(deck_path: str | Path) -> dict[str, Any]:
-    path = Path(deck_path).resolve()
-    prs = Presentation(str(path))
-    return {
-        "deck_path": str(path),
-        "deck_sha256": sha256_file(path),
-        "captured_at": now_utc(),
-        "slide_width_inches": round(prs.slide_width / 914400, 4),
-        "slide_height_inches": round(prs.slide_height / 914400, 4),
-        "slide_count": len(prs.slides),
-        "slides": [slide_record(slide, index) for index, slide in enumerate(prs.slides, 1)],
-    }
-
-
-def inspect_deck(args: argparse.Namespace) -> None:
-    prs = Presentation(str(Path(args.deck).resolve()))
-    result = presentation_record(args.deck)
-    result["layouts"] = []
-    for index, layout in enumerate(prs.slide_layouts):
-        result["layouts"].append(
-            {
-                "index": index,
-                "name": layout.name,
-                "placeholders": [
-                    {
-                        "shape_id": shape.shape_id,
-                        "name": shape.name,
-                        "placeholder_idx": shape.placeholder_format.idx,
-                        "placeholder_type": str(shape.placeholder_format.type),
-                        "box_inches": shape_record(shape)["box_inches"],
-                    }
-                    for shape in layout.placeholders
-                ],
+        try:
+            item["image_sha1"] = shape.image.sha1
+            item["crop"] = {
+                "left": shape.crop_left,
+                "right": shape.crop_right,
+                "top": shape.crop_top,
+                "bottom": shape.crop_bottom,
             }
-        )
-    write_json(args.output, result)
-
-
-def remove_all_slides(prs: Any) -> None:
-    slide_ids = prs.slides._sldIdLst  # python-pptx has no public delete API.
-    for slide_id in list(slide_ids):
-        prs.part.drop_rel(slide_id.rId)
-        slide_ids.remove(slide_id)
-
-
-def choose_layout(prs: Any, spec: dict[str, Any]) -> Any:
-    layout_spec = spec.get("layout", {})
-    if isinstance(layout_spec, int):
-        layout_spec = {"index": layout_spec}
-    if "name" in layout_spec:
-        wanted = str(layout_spec["name"]).casefold()
-        matches = [layout for layout in prs.slide_layouts if layout.name.casefold() == wanted]
-        if not matches:
-            raise ValueError(f"Layout name not found: {layout_spec['name']}")
-        return matches[0]
-    index = int(layout_spec.get("index", 1 if len(prs.slide_layouts) > 1 else 0))
-    if index < 0 or index >= len(prs.slide_layouts):
-        raise ValueError(f"Layout index {index} outside 0..{len(prs.slide_layouts) - 1}")
-    return prs.slide_layouts[index]
-
-
-def set_text_preserving_first_run(shape: Any, text: str) -> None:
-    if not getattr(shape, "has_text_frame", False):
-        raise ValueError(f"Shape {shape.shape_id} has no text frame")
-    frame = shape.text_frame
-    first = frame.paragraphs[0]
-    if first.runs:
-        first_run = first.runs[0]
-        first_run.text = text
-        for run in list(first.runs)[1:]:
-            first._p.remove(run._r)
-    else:
-        first.add_run().text = text
-    for paragraph in list(frame.paragraphs)[1:]:
-        frame._txBody.remove(paragraph._p)
-
-
-def add_textbox(slide: Any, text: str, box: list[float], font_size: float | None = None) -> Any:
-    if len(box) != 4:
-        raise ValueError("box_inches must be [left, top, width, height]")
-    shape = slide.shapes.add_textbox(*(inches(value) for value in box))
-    shape.text_frame.word_wrap = True
-    set_text_preserving_first_run(shape, text)
-    if font_size is not None:
+            item["alt_text"] = shape._element.nvPicPr.cNvPr.get("descr", "")
+        except Exception as exc:
+            item["picture_inspection_error"] = str(exc)
+    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        item["children"] = [shape_snapshot(child) for child in shape.shapes]
+    if getattr(shape, "has_chart", False):
+        item["chart_part_sha256"] = hashlib.sha256(shape.chart.part.blob).hexdigest()
+    fonts = set()
+    sizes = set()
+    if getattr(shape, "has_text_frame", False):
         for paragraph in shape.text_frame.paragraphs:
             for run in paragraph.runs:
-                run.font.size = Pt(float(font_size))
-    return shape
+                if run.font.name:
+                    fonts.add(run.font.name)
+                if run.font.size:
+                    sizes.add(round(run.font.size.pt, 2))
+    item["explicit_fonts"] = sorted(fonts)
+    item["explicit_font_sizes_pt"] = sorted(sizes)
+    return item
 
 
-def set_slide_title(slide: Any, title: str) -> None:
-    target = slide.shapes.title
-    if target is None:
-        for shape in slide.placeholders:
-            if shape.placeholder_format.type in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE):
-                target = shape
-                break
-    if target is None:
-        add_textbox(slide, title, [0.5, 0.3, 9.0, 0.6], 28)
+def slide_notes(slide):
+    if not slide.has_notes_slide:
+        return ""
+    frame = slide.notes_slide.notes_text_frame
+    return frame.text if frame is not None else ""
+
+
+def slide_snapshot(slide, position):
+    return {
+        "slide": position,
+        "layout": slide.slide_layout.name,
+        "shapes": [shape_snapshot(shape) for shape in slide.shapes],
+        "notes": slide_notes(slide),
+    }
+
+
+def inspect_data(deck):
+    path = Path(deck).expanduser().resolve()
+    prs = Presentation(str(path))
+    layouts = []
+    for index, layout in enumerate(prs.slide_layouts):
+        layouts.append({
+            "index": index,
+            "name": layout.name,
+            "placeholders": [
+                {"index": shape.placeholder_format.idx, "type": str(shape.placeholder_format.type), "name": shape.name}
+                for shape in layout.placeholders
+            ],
+        })
+    return {
+        "deck": str(path),
+        "sha256": sha256(path),
+        "slide_count": len(prs.slides),
+        "slide_size_inches": {"w": emu_to_inches(prs.slide_width), "h": emu_to_inches(prs.slide_height)},
+        "master_count": len(prs.slide_masters),
+        "layouts": layouts,
+        "slides": [slide_snapshot(slide, i) for i, slide in enumerate(prs.slides, 1)],
+        "inspected_at": now(),
+    }
+
+
+def remove_all_slides(prs):
+    while len(prs.slides):
+        slide_id = prs.slides._sldIdLst[0]
+        prs.part.drop_rel(slide_id.rId)
+        del prs.slides._sldIdLst[0]
+
+
+def choose_layout(prs, spec):
+    if "layout_index" in spec:
+        index = int(spec["layout_index"])
+        if not 0 <= index < len(prs.slide_layouts):
+            raise ValueError(f"layout_index {index} out of range")
+        return prs.slide_layouts[index]
+    if spec.get("layout_name"):
+        requested = spec["layout_name"].casefold()
+        for layout in prs.slide_layouts:
+            if layout.name.casefold() == requested:
+                return layout
+        raise ValueError(f"Unknown layout_name: {spec['layout_name']}; inspect the template first")
+    title = spec.get("title", "")
+    bullets = spec.get("bullets", [])
+    candidates = list(prs.slide_layouts)
+    if spec.get("role") == "title" or not bullets:
+        candidates.sort(key=lambda l: (len(l.placeholders), l.name))
     else:
-        set_text_preserving_first_run(target, title)
+        def score(layout):
+            types = {p.placeholder_format.type for p in layout.placeholders}
+            return (0 if PP_PLACEHOLDER.BODY in types or PP_PLACEHOLDER.OBJECT in types else 1, len(layout.placeholders))
+        candidates.sort(key=score)
+    if not candidates:
+        raise ValueError("Template contains no slide layouts")
+    return candidates[0]
 
 
-def body_placeholders(slide: Any) -> list[Any]:
-    allowed = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT}
-    return [
-        shape
-        for shape in slide.placeholders
-        if shape.placeholder_format.type in allowed
-        and shape != slide.shapes.title
-    ]
+def set_run_style(run, style, size_key=None, default_size=None):
+    font_name = style.get("font_name")
+    if font_name:
+        run.font.name = font_name
+    size = style.get(size_key, default_size) if size_key else default_size
+    if size:
+        run.font.size = Pt(float(size))
+    color = style.get("color")
+    if color:
+        run.font.color.rgb = RGBColor.from_string(color.lstrip("#"))
 
 
-def set_bullets(shape: Any, bullets: list[Any], font_size: float | None = None) -> None:
+def fill_title(slide, title, style):
+    if not title:
+        return
+    shape = slide.shapes.title
+    if shape is None:
+        width = slide.part.package.presentation_part.presentation.slide_width
+        shape = slide.shapes.add_textbox(Inches(0.6), Inches(0.35), width - Inches(1.2), Inches(0.7))
+    shape.text_frame.clear()
+    paragraph = shape.text_frame.paragraphs[0]
+    run = paragraph.add_run()
+    run.text = str(title)
+    set_run_style(run, style, "title_size")
+
+
+def body_placeholder(slide):
+    for shape in slide.placeholders:
+        if shape == slide.shapes.title:
+            continue
+        if shape.placeholder_format.type in {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT}:
+            return shape
+    for shape in slide.placeholders:
+        if shape != slide.shapes.title and getattr(shape, "has_text_frame", False):
+            return shape
+    return None
+
+
+def fill_bullets(slide, bullets, box, style, fit_to_box=False):
+    if not bullets:
+        return None
+    shape = body_placeholder(slide)
+    placeholder = shape is not None
+    if shape is None:
+        shape = slide.shapes.add_textbox(Inches(box[0]), Inches(box[1]), Inches(box[2]), Inches(box[3]))
+    elif fit_to_box:
+        shape.left, shape.top, shape.width, shape.height = (Inches(value) for value in box)
     frame = shape.text_frame
     frame.clear()
     frame.word_wrap = True
-    for index, item in enumerate(bullets):
-        if isinstance(item, str):
-            text, level = item, 0
+    for index, bullet in enumerate(bullets):
+        if isinstance(bullet, dict):
+            text = str(bullet.get("text", ""))
+            level = int(bullet.get("level", 0))
         else:
-            text = str(item["text"])
-            level = int(item.get("level", 0))
+            text = str(bullet)
+            level = 0
         paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
-        paragraph.text = text
         paragraph.level = level
-        if font_size is not None:
-            for run in paragraph.runs:
-                run.font.size = Pt(float(font_size))
+        run = paragraph.add_run()
+        run.text = text if placeholder else ("• " + text if level == 0 else "– " + text)
+        set_run_style(run, style, "body_size")
+        paragraph.space_after = Pt(float(style.get("bullet_space_after", 8)))
+    return shape
 
 
-def add_picture_contain(slide: Any, image_path: Path, box: list[float]) -> Any:
-    if not image_path.is_file() or image_path.stat().st_size == 0:
-        raise ValueError(f"Figure asset is missing or empty: {image_path}")
-    left, top, width, height = (float(value) for value in box)
-    if width <= 0 or height <= 0:
-        raise ValueError("Figure box dimensions must be positive")
-    try:
-        from PIL import Image
-
-        with Image.open(image_path) as image:
-            pixel_width, pixel_height = image.size
-        scale = min(width / pixel_width, height / pixel_height)
-        draw_width = pixel_width * scale
-        draw_height = pixel_height * scale
-        draw_left = left + (width - draw_width) / 2
-        draw_top = top + (height - draw_height) / 2
-        return slide.shapes.add_picture(
-            str(image_path), inches(draw_left), inches(draw_top), inches(draw_width), inches(draw_height)
-        )
-    except (ImportError, OSError):
-        # Some Office-native image formats cannot be inspected by Pillow. Width-only
-        # insertion preserves aspect ratio; a render check remains mandatory.
-        return slide.shapes.add_picture(str(image_path), inches(left), inches(top), width=inches(width))
+def add_text(slide, text, box, style, size_key="caption_size", default_size=11):
+    shape = slide.shapes.add_textbox(*(Inches(v) for v in box))
+    frame = shape.text_frame
+    frame.clear()
+    frame.word_wrap = True
+    frame.margin_left = frame.margin_right = Inches(0.02)
+    frame.margin_top = frame.margin_bottom = Inches(0.01)
+    paragraph = frame.paragraphs[0]
+    run = paragraph.add_run()
+    run.text = str(text)
+    set_run_style(run, style, size_key, default_size)
+    return shape
 
 
-def set_source_footer(slide: Any, prs: Any, source_note: str, font_size: float) -> None:
-    footer = None
-    for shape in slide.placeholders:
-        if shape.placeholder_format.type == PP_PLACEHOLDER.FOOTER:
-            footer = shape
-            break
-    if footer is not None:
-        set_text_preserving_first_run(footer, source_note)
-        return
-    height = 0.28
-    add_textbox(
-        slide,
-        source_note,
-        [0.45, prs.slide_height / 914400 - height - 0.08, prs.slide_width / 914400 - 0.9, height],
-        font_size,
+def add_picture_contain(slide, visual, box, style, base=None):
+    path = resolve_input_path(visual["path"], base or Path.cwd())
+    if not path.is_file():
+        raise FileNotFoundError(f"Visual not found: {path}")
+    x, y, w, h = [float(v) for v in box]
+    with Image.open(path) as image:
+        pixel_w, pixel_h = image.size
+    if pixel_w <= 0 or pixel_h <= 0:
+        raise ValueError(f"Invalid visual dimensions: {path}")
+    scale = min(w / pixel_w, h / pixel_h)
+    draw_w, draw_h = pixel_w * scale, pixel_h * scale
+    picture = slide.shapes.add_picture(
+        str(path), Inches(x + (w - draw_w) / 2), Inches(y + (h - draw_h) / 2),
+        width=Inches(draw_w), height=Inches(draw_h)
     )
+    alt = visual.get("alt_text", visual.get("caption", path.name))
+    picture._element.nvPicPr.cNvPr.set("descr", str(alt))
+    caption = visual.get("caption", "")
+    source = visual.get("source", "")
+    caption_text = "\n".join(str(v) for v in [caption, source] if v)
+    if caption_text:
+        add_text(slide, caption_text, [x, y + h + 0.03, w, 0.42], style, "caption_size", 11)
+    return picture
 
 
-def compose_notes(spec: dict[str, Any]) -> str:
-    sections = [
-        f"Narrative role: {spec.get('narrative_role', 'unspecified')}",
-        f"Speaker notes: {spec.get('speaker_notes', '')}",
-        "Evidence IDs: " + ", ".join(str(item) for item in spec.get("evidence_ids", [])),
-        "Sources: " + str(spec.get("source_note", "")),
-        "Uncertainty: " + str(spec.get("uncertainty", "none stated")),
-    ]
-    return "\n".join(sections).strip()
-
-
-def build_deck(args: argparse.Namespace) -> None:
-    spec_path = Path(args.spec).resolve()
-    spec = read_json(spec_path)
-    base = spec_path.parent
-    template = resolve_path(base, spec.get("template"))
-    if template is None or not template.is_file():
-        raise ValueError("Generate mode requires an existing template PPTX")
+def build_deck(plan_path, output):
+    plan_path = Path(plan_path).expanduser().resolve()
+    plan_base = plan_path.parent
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if plan.get("mode", "create_from_template") != "create_from_template":
+        raise ValueError("build supports mode=create_from_template only; use edit for a starting deck")
+    template = resolve_input_path(plan["template"], plan_base)
     prs = Presentation(str(template))
-    if spec.get("remove_template_slides", True):
-        remove_all_slides(prs)
-    warnings: list[str] = []
-    slide_specs = spec.get("slides", [])
-    if not slide_specs:
-        raise ValueError("Storyboard contains no slides")
-    for number, slide_spec in enumerate(slide_specs, 1):
-        if not str(slide_spec.get("speaker_notes", "")).strip():
-            raise ValueError(f"Slide {number}: substantive speaker_notes are required")
-        slide = prs.slides.add_slide(choose_layout(prs, slide_spec))
-        set_slide_title(slide, str(slide_spec["title"]))
-        if slide_spec.get("subtitle"):
-            subtitles = [
-                shape for shape in slide.placeholders
-                if shape.placeholder_format.type == PP_PLACEHOLDER.SUBTITLE
-            ]
-            if subtitles:
-                set_text_preserving_first_run(subtitles[0], str(slide_spec["subtitle"]))
-            else:
-                raise ValueError(
-                    f"Slide {number}: subtitle supplied but the chosen layout has no subtitle placeholder; "
-                    "choose another layout or place it explicitly"
-                )
-        bullets = slide_spec.get("bullets", [])
-        if bullets:
-            targets = body_placeholders(slide)
-            if targets:
-                set_bullets(targets[0], bullets, slide_spec.get("body_font_size_pt"))
-            elif slide_spec.get("body_box_inches"):
-                shape = add_textbox(slide, "", slide_spec["body_box_inches"])
-                set_bullets(shape, bullets, slide_spec.get("body_font_size_pt"))
-            else:
-                raise ValueError(f"Slide {number}: bullets require a body placeholder or body_box_inches")
-        for figure in slide_spec.get("figures", []):
-            image_path = resolve_path(base, figure.get("path"))
-            if image_path is None:
-                raise ValueError(f"Slide {number}: figure path is required")
-            box = figure["box_inches"]
-            caption = str(figure.get("caption", "")).strip()
-            if caption:
-                picture_box = list(box)
-                picture_box[3] = max(0.1, float(box[3]) - 0.35)
-                add_picture_contain(slide, image_path, picture_box)
-                caption_box = figure.get(
-                    "caption_box_inches",
-                    [box[0], float(box[1]) + float(box[3]) - 0.33, box[2], 0.3],
-                )
-                add_textbox(slide, caption, caption_box, figure.get("caption_font_size_pt", 9))
-            else:
-                add_picture_contain(slide, image_path, box)
-        if slide_spec.get("callout"):
-            add_textbox(
-                slide,
-                str(slide_spec["callout"]),
-                slide_spec["callout_box_inches"],
-                slide_spec.get("callout_font_size_pt"),
-            )
-        if slide_spec.get("source_note"):
-            set_source_footer(slide, prs, str(slide_spec["source_note"]), float(spec.get("footer_font_size_pt", 9)))
-        slide.notes_slide.notes_text_frame.text = compose_notes(slide_spec)
-    output = Path(args.output).resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    prs.save(str(output))
-    result = presentation_record(output)
-    result["warnings"] = warnings
-    result["storyboard_sha256"] = sha256_file(spec_path)
-    result["template_sha256"] = sha256_file(template)
-    write_json(args.manifest or output.with_suffix(".manifest.json"), result)
-
-
-def find_shape(slide: Any, change: dict[str, Any]) -> Any:
-    matches = []
-    for shape in slide.shapes:
-        if "shape_id" in change and shape.shape_id == int(change["shape_id"]):
-            matches.append(shape)
-        elif "shape_name" in change and shape.name == change["shape_name"]:
-            matches.append(shape)
-    if len(matches) != 1:
-        raise ValueError(
-            f"Slide shape selector must match exactly once; matched {len(matches)}: {change}"
-        )
-    return matches[0]
-
-
-def replace_text_runs(shape: Any, old: str, new: str) -> int:
-    count = 0
-    for paragraph in shape.text_frame.paragraphs:
-        for run in paragraph.runs:
-            if old in run.text:
-                count += run.text.count(old)
-                run.text = run.text.replace(old, new)
-    if count == 0 and old in shape.text:
-        raise ValueError(
-            "The phrase spans multiple runs or paragraphs; refusing to flatten rich text. "
-            "Use a focused python-pptx edit that preserves the affected runs."
-        )
-    return count
-
-
-def apply_edits(args: argparse.Namespace) -> None:
-    source = Path(args.deck).resolve()
-    output = Path(args.output).resolve()
-    if source == output:
-        raise ValueError("Refusing to overwrite the starting deck; choose a new output path")
-    spec_path = Path(args.edits).resolve()
-    spec = read_json(spec_path)
-    base = spec_path.parent
-    prs = Presentation(str(source))
-    records = []
-    for index, change in enumerate(spec.get("changes", []), 1):
-        slide_number = int(change["slide"])
-        if slide_number < 1 or slide_number > len(prs.slides):
-            raise ValueError(f"Edit {index}: slide {slide_number} outside deck")
-        slide = prs.slides[slide_number - 1]
-        operation = change["op"]
-        record = {
-            "edit_index": index,
-            "slide": slide_number,
-            "op": operation,
-            "reason": change.get("reason", ""),
-            "evidence_ids": change.get("evidence_ids", []),
-        }
-        if operation == "set_notes":
-            new_text = str(change["text"])
-            record["before"] = notes_text(slide)
-            slide.notes_slide.notes_text_frame.text = new_text
-            record["after"] = new_text
+    original_masters = len(prs.slide_masters)
+    original_layouts = len(prs.slide_layouts)
+    remove_all_slides(prs)
+    slides = plan.get("slides", [])
+    if "slide_count" in plan and len(slides) != plan["slide_count"]:
+        raise ValueError("Plan slide_count does not match slides array")
+    style = plan.get("style", {})
+    width, height = prs.slide_width / 914400, prs.slide_height / 914400
+    margin = float(style.get("margin_inches", 0.6))
+    for position, spec in enumerate(slides, 1):
+        if not str(spec.get("notes", "")).strip():
+            raise ValueError(f"Slide {position} requires substantive speaker notes before building")
+        layout = choose_layout(prs, spec)
+        slide = prs.slides.add_slide(layout)
+        fill_title(slide, spec.get("title", spec.get("claim", "")), style)
+        visuals = spec.get("visuals", [])
+        bullets = spec.get("bullets", [])
+        content_y = float(spec.get("content_y", 1.3))
+        content_h = height - content_y - float(style.get("bottom_reserve_inches", 0.75))
+        if visuals and bullets:
+            body_box = [margin, content_y, width * 0.43 - margin, content_h]
+            visual_region = [width * 0.48, content_y, width * 0.52 - margin, content_h - 0.45]
+        elif visuals:
+            body_box = [margin, content_y, width - 2 * margin, content_h]
+            visual_region = [margin, content_y, width - 2 * margin, content_h - 0.45]
         else:
-            shape = find_shape(slide, change)
-            record["shape_id"] = shape.shape_id
-            record["shape_name"] = shape.name
-            if operation == "set_text":
-                old_text = shape_text(shape)
-                if "expected_old" in change and old_text != change["expected_old"]:
-                    raise ValueError(f"Edit {index}: expected_old does not match target text")
-                set_text_preserving_first_run(shape, str(change["text"]))
-                record.update({"before": old_text, "after": shape.text})
-            elif operation == "replace_text":
-                old, new = str(change["old"]), str(change["new"])
-                count = replace_text_runs(shape, old, new)
-                if count == 0:
-                    raise ValueError(f"Edit {index}: text to replace was not found")
-                record.update({"old": old, "new": new, "replacement_count": count})
-            elif operation == "replace_image":
+            body_box = [margin, content_y, width - 2 * margin, content_h]
+            visual_region = None
+        fill_bullets(slide, bullets, body_box, style, fit_to_box=bool(visuals))
+        if visuals:
+            count = len(visuals)
+            columns = 1 if count == 1 else 2
+            rows = math.ceil(count / columns)
+            gap = 0.18
+            cell_w = (visual_region[2] - gap * (columns - 1)) / columns
+            cell_h = (visual_region[3] - gap * (rows - 1)) / rows
+            for index, visual in enumerate(visuals):
+                row, column = divmod(index, columns)
+                default_box = [
+                    visual_region[0] + column * (cell_w + gap),
+                    visual_region[1] + row * (cell_h + gap),
+                    cell_w,
+                    max(0.4, cell_h - 0.45),
+                ]
+                add_picture_contain(slide, visual, visual.get("box_inches", default_box), style, plan_base)
+        if spec.get("source_line"):
+            add_text(slide, spec["source_line"], [margin, height - 0.48, width - 2 * margin, 0.24], style, "source_size", 9)
+        notes = str(spec.get("notes", ""))
+        evidence_ids = spec.get("evidence_ids", [])
+        if evidence_ids and "Evidence:" not in notes:
+            notes = notes.rstrip() + "\n\nEvidence: " + ", ".join(evidence_ids)
+        slide.notes_slide.notes_text_frame.text = notes.strip()
+    if len(prs.slide_masters) != original_masters or len(prs.slide_layouts) != original_layouts:
+        raise RuntimeError("Template master/layout count changed unexpectedly")
+    out = Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prs.save(str(out))
+    return {"output": str(out), "deck_sha256": sha256(out), "slides": len(prs.slides), "masters_retained": original_masters, "layouts_retained": original_layouts}
+
+
+def find_slide(prs, number):
+    if not isinstance(number, int) or not 1 <= number <= len(prs.slides):
+        raise IndexError(f"Slide {number} not found; operations use current 1-based indices")
+    return prs.slides[number - 1]
+
+
+def find_shape(slide, shape_id):
+    for shape in slide.shapes:
+        if shape.shape_id == shape_id:
+            return shape
+    raise KeyError(f"Shape ID {shape_id} not found on slide")
+
+
+def edit_deck(input_path, operations_path, output):
+    prs = Presentation(str(Path(input_path).expanduser().resolve()))
+    operations_path = Path(operations_path).expanduser().resolve()
+    operations_base = operations_path.parent
+    spec = json.loads(operations_path.read_text(encoding="utf-8"))
+    operations = spec.get("operations", spec if isinstance(spec, list) else [])
+    records = []
+    for index, operation in enumerate(operations, 1):
+        op = operation["op"]
+        record = {"operation_index": index, "op": op, "reason": operation.get("reason", ""), "evidence_ids": operation.get("evidence_ids", [])}
+        if op in {"replace_text", "set_text", "set_alt_text", "set_geometry", "replace_picture", "delete_shape"}:
+            slide = find_slide(prs, operation["slide"])
+            shape = find_shape(slide, operation["shape_id"])
+            record.update({"slide": operation["slide"], "shape_id": operation["shape_id"]})
+            if op == "set_alt_text":
                 if shape.shape_type != MSO_SHAPE_TYPE.PICTURE:
-                    raise ValueError(f"Edit {index}: target is not a picture")
-                image_path = resolve_path(base, change.get("path"))
-                if image_path is None or not image_path.is_file():
-                    raise ValueError(f"Edit {index}: replacement image missing")
-                before_hash = hashlib.sha256(shape.image.blob).hexdigest()
-                _, relationship_id = slide.part.get_or_add_image_part(str(image_path))
+                    raise ValueError("set_alt_text currently supports pictures only")
+                record["before"] = shape._element.nvPicPr.cNvPr.get("descr", "")
+                shape._element.nvPicPr.cNvPr.set("descr", str(operation["text"]))
+                record["after"] = operation["text"]
+            elif op == "set_geometry":
+                box = [float(value) for value in operation["box_inches"]]
+                if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
+                    raise ValueError("box_inches must be x,y,width,height with positive size")
+                record["before"] = geometry(shape)
+                shape.left, shape.top, shape.width, shape.height = (Inches(value) for value in box)
+                record["after"] = geometry(shape)
+            elif op == "replace_picture":
+                if shape.shape_type != MSO_SHAPE_TYPE.PICTURE:
+                    raise ValueError("replace_picture requires an existing picture shape")
+                path = resolve_input_path(operation["path"], operations_base)
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+                record["before"] = {"image_sha1": shape.image.sha1, "geometry_inches": geometry(shape)}
+                image_part, relationship_id = slide.part.get_or_add_image_part(str(path))
                 shape._element.blipFill.blip.rEmbed = relationship_id
-                record.update(
-                    {
-                        "before_image_sha256": before_hash,
-                        "after_image_sha256": sha256_file(image_path),
-                        "crop_preserved": True,
-                    }
-                )
-            elif operation == "move_resize":
-                before = shape_record(shape)["box_inches"]
-                for key in ("left", "top", "width", "height"):
-                    if key in change:
-                        setattr(shape, key, inches(change[key]))
-                record.update({"before": before, "after": shape_record(shape)["box_inches"]})
-            elif operation == "delete_shape":
-                record["before"] = shape_record(shape)
+                shape.crop_left = shape.crop_right = shape.crop_top = shape.crop_bottom = 0
+                box = geometry(shape)
+                with Image.open(path) as image:
+                    pixel_w, pixel_h = image.size
+                scale = min(box["w"] / pixel_w, box["h"] / pixel_h)
+                draw_w, draw_h = pixel_w * scale, pixel_h * scale
+                shape.left = Inches(box["x"] + (box["w"] - draw_w) / 2)
+                shape.top = Inches(box["y"] + (box["h"] - draw_h) / 2)
+                shape.width, shape.height = Inches(draw_w), Inches(draw_h)
+                if operation.get("alt_text"):
+                    shape._element.nvPicPr.cNvPr.set("descr", str(operation["alt_text"]))
+                actual_sha1 = shape.image.sha1
+                if actual_sha1 != image_part.sha1:
+                    raise RuntimeError("Picture relationship did not bind to the requested image")
+                record["after"] = {"image_sha1": actual_sha1, "geometry_inches": geometry(shape), "source_path": str(path)}
+            elif op == "delete_shape":
+                record["before"] = shape_snapshot(shape)
                 shape._element.getparent().remove(shape._element)
                 record["after"] = None
             else:
-                raise ValueError(f"Edit {index}: unsupported operation {operation}")
+                before = shape_text(shape)
+                if not getattr(shape, "has_text_frame", False):
+                    raise ValueError("Text operation requires a text-frame shape")
+                if "expected_old" in operation and before != str(operation["expected_old"]):
+                    raise ValueError("expected_old does not match the target text; refusing to edit a changed shape")
+                if op == "set_text":
+                    shape.text_frame.text = str(operation["text"])
+                else:
+                    old, new = str(operation["old"]), str(operation["new"])
+                    count = 0
+                    for paragraph in shape.text_frame.paragraphs:
+                        for run in paragraph.runs:
+                            if old in run.text:
+                                count += run.text.count(old)
+                                run.text = run.text.replace(old, new)
+                    if count == 0:
+                        raise ValueError(f"Text {old!r} not found within an individual run; use set_text with a style check")
+                record.update({"before": before, "after": shape_text(shape)})
+        elif op == "add_picture":
+            slide = find_slide(prs, operation["slide"])
+            picture = add_picture_contain(slide, operation, operation["box_inches"], operation.get("style", {}), operations_base)
+            record.update({"slide": operation["slide"], "shape_id": picture.shape_id, "after": shape_snapshot(picture)})
+        elif op == "set_notes":
+            slide = find_slide(prs, operation["slide"])
+            before = slide_notes(slide)
+            slide.notes_slide.notes_text_frame.text = str(operation["notes"])
+            record.update({"slide": operation["slide"], "before": before, "after": operation["notes"]})
+        elif op == "move_slide":
+            old_index, new_index = operation["from"], operation["to"]
+            find_slide(prs, old_index)
+            if not 1 <= new_index <= len(prs.slides):
+                raise IndexError("Destination slide out of range")
+            slide_ids = prs.slides._sldIdLst
+            item = slide_ids[old_index - 1]
+            del slide_ids[old_index - 1]
+            slide_ids.insert(new_index - 1, item)
+            record.update({"from": old_index, "to": new_index})
+        elif op == "delete_slide":
+            slide = find_slide(prs, operation["slide"])
+            record.update({"slide": operation["slide"], "before": slide_snapshot(slide, operation["slide"])})
+            slide_id = prs.slides._sldIdLst[operation["slide"] - 1]
+            prs.part.drop_rel(slide_id.rId)
+            del prs.slides._sldIdLst[operation["slide"] - 1]
+        else:
+            raise ValueError(f"Unsupported operation: {op}")
         records.append(record)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    prs.save(str(output))
-    change_log = {
-        "created_at": now_utc(),
-        "source_deck": str(source),
-        "source_sha256": sha256_file(source),
-        "output_deck": str(output),
-        "output_sha256": sha256_file(output),
-        "changes": records,
+    out = Path(output)
+    if out.expanduser().resolve() == Path(input_path).expanduser().resolve():
+        raise ValueError("Refusing to overwrite input; choose a versioned output path")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prs.save(str(out))
+    return {"output": str(out), "deck_sha256": sha256(out), "operations": records, "slide_count": len(prs.slides), "edited_at": now()}
+
+
+def audit_deck(deck, expected_slides=None, require_notes=True):
+    data = inspect_data(deck)
+    issues = []
+    width, height = data["slide_size_inches"]["w"], data["slide_size_inches"]["h"]
+    tolerance = 0.02
+    if expected_slides is not None and data["slide_count"] != expected_slides:
+        issues.append({"severity": "error", "code": "SLIDE_COUNT", "actual": data["slide_count"], "expected": expected_slides})
+    for slide in data["slides"]:
+        number = slide["slide"]
+        texts = [shape["text"] for shape in slide["shapes"] if shape["text"]]
+        if not texts:
+            issues.append({"severity": "error", "code": "EMPTY_SLIDE", "slide": number})
+        if require_notes and not slide["notes"].strip():
+            issues.append({"severity": "error", "code": "MISSING_NOTES", "slide": number})
+        for shape in slide["shapes"]:
+            box = shape["geometry_inches"]
+            common = {"slide": number, "shape_id": shape["id"], "shape_name": shape["name"]}
+            if box["x"] < -tolerance or box["y"] < -tolerance or box["x"] + box["w"] > width + tolerance or box["y"] + box["h"] > height + tolerance:
+                issues.append({**common, "severity": "error", "code": "OUT_OF_BOUNDS", "geometry_inches": box})
+            if box["w"] <= 0 or box["h"] <= 0:
+                issues.append({**common, "severity": "error", "code": "NONPOSITIVE_GEOMETRY"})
+            text = shape["text"]
+            if len(text) > 700:
+                issues.append({**common, "severity": "warning", "code": "DENSE_TEXT", "characters": len(text)})
+            small = [size for size in shape["explicit_font_sizes_pt"] if size < 10]
+            if small:
+                issues.append({**common, "severity": "warning", "code": "VERY_SMALL_EXPLICIT_FONT", "sizes_pt": small})
+            if shape.get("crop") and any(abs(v) > 0.001 for v in shape["crop"].values()):
+                issues.append({**common, "severity": "review", "code": "PICTURE_CROPPED", "crop": shape["crop"]})
+    errors = sum(item["severity"] == "error" for item in issues)
+    warnings = sum(item["severity"] == "warning" for item in issues)
+    return {
+        "deck": data["deck"],
+        "sha256": data["sha256"],
+        "deck_sha256": data["sha256"],
+        "slide_count": data["slide_count"],
+        "automated_status": "passed" if errors == 0 else "failed",
+        "errors": errors,
+        "warnings": warnings,
+        "issues": issues,
+        "scope": "Structural checks only; text fitting, scientific correctness, and visual quality require rendered-slide inspection.",
+        "audited_at": now(),
     }
-    write_json(args.change_log or output.with_suffix(".changes.json"), change_log)
-    write_json(args.manifest or output.with_suffix(".manifest.json"), presentation_record(output))
 
 
-def manifest_shape_texts(shape: dict[str, Any]) -> list[str]:
-    texts = [shape["text"]] if shape.get("text") else []
-    for row in shape.get("table", []):
-        texts.extend(str(cell) for cell in row if str(cell))
-    for child in shape.get("children", []):
-        texts.extend(manifest_shape_texts(child))
-    return texts
-
-
-def diff_manifests(args: argparse.Namespace) -> None:
-    before = read_json(args.before)
-    after = read_json(args.after)
-    before_slides = {int(item["slide"]): item for item in before.get("slides", [])}
-    after_slides = {int(item["slide"]): item for item in after.get("slides", [])}
-    common = sorted(set(before_slides) & set(after_slides))
-    changed = []
-    for number in common:
-        old_slide, new_slide = before_slides[number], after_slides[number]
-        if old_slide.get("content_sha256") == new_slide.get("content_sha256") and old_slide.get("notes") == new_slide.get("notes"):
-            continue
-        old_text = [text for shape in old_slide.get("shapes", []) for text in manifest_shape_texts(shape)]
-        new_text = [text for shape in new_slide.get("shapes", []) for text in manifest_shape_texts(shape)]
-        changed.append(
-            {
-                "slide": number,
-                "text_diff": list(difflib.unified_diff(old_text, new_text, lineterm="")),
-                "before_content_sha256": old_slide.get("content_sha256"),
-                "after_content_sha256": new_slide.get("content_sha256"),
-                "notes_changed": old_slide.get("notes") != new_slide.get("notes"),
-            }
-        )
+def diff_decks(old_path, new_path):
+    old, new = inspect_data(old_path), inspect_data(new_path)
     result = {
-        "created_at": now_utc(),
-        "before_deck_sha256": before.get("deck_sha256"),
-        "after_deck_sha256": after.get("deck_sha256"),
-        "added_slides": sorted(set(after_slides) - set(before_slides)),
-        "removed_slides": sorted(set(before_slides) - set(after_slides)),
-        "changed_slides": changed,
-        "unchanged_slide_count": len(common) - len(changed),
+        "old": {"path": old["deck"], "sha256": old["sha256"]},
+        "new": {"path": new["deck"], "sha256": new["sha256"]},
+        "old_slide_count": old["slide_count"],
+        "new_slide_count": new["slide_count"],
+        "slides": [],
+        "generated_at": now(),
     }
-    write_json(args.output, result)
+    for number in range(1, max(old["slide_count"], new["slide_count"]) + 1):
+        entry = {"slide": number, "status": "unchanged", "changes": []}
+        old_slide = old["slides"][number - 1] if number <= old["slide_count"] else None
+        new_slide = new["slides"][number - 1] if number <= new["slide_count"] else None
+        if old_slide is None:
+            entry["status"] = "added"
+        elif new_slide is None:
+            entry["status"] = "removed"
+        else:
+            if old_slide["layout"] != new_slide["layout"]:
+                entry["changes"].append({"kind": "layout", "before": old_slide["layout"], "after": new_slide["layout"]})
+            old_shapes = {shape["id"]: shape for shape in old_slide["shapes"]}
+            new_shapes = {shape["id"]: shape for shape in new_slide["shapes"]}
+            for shape_id in sorted(set(old_shapes) | set(new_shapes)):
+                before, after = old_shapes.get(shape_id), new_shapes.get(shape_id)
+                if before is None:
+                    entry["changes"].append({"kind": "shape_added", "shape_id": shape_id, "name": after["name"]})
+                    continue
+                if after is None:
+                    entry["changes"].append({"kind": "shape_removed", "shape_id": shape_id, "name": before["name"]})
+                    continue
+                if before["geometry_inches"] != after["geometry_inches"]:
+                    entry["changes"].append({"kind": "geometry", "shape_id": shape_id, "before": before["geometry_inches"], "after": after["geometry_inches"]})
+                if before.get("image_sha1") != after.get("image_sha1"):
+                    entry["changes"].append({"kind": "image", "shape_id": shape_id, "before": before.get("image_sha1"), "after": after.get("image_sha1")})
+                if before["text"] != after["text"]:
+                    entry["changes"].append({
+                        "kind": "text", "shape_id": shape_id, "before": before["text"], "after": after["text"],
+                        "unified_diff": list(difflib.unified_diff(before["text"].splitlines(), after["text"].splitlines(), lineterm="")),
+                    })
+            if old_slide["notes"] != new_slide["notes"]:
+                entry["changes"].append({"kind": "notes", "before": old_slide["notes"], "after": new_slide["notes"]})
+            if entry["changes"]:
+                entry["status"] = "modified"
+        if entry["status"] != "unchanged":
+            result["slides"].append(entry)
+    result["changed_slide_count"] = len(result["slides"])
+    return result
 
 
-def main() -> None:
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    command = subparsers.add_parser("inspect", help="Inventory slides, layouts, placeholders and formatting")
-    command.add_argument("--deck", required=True)
-    command.add_argument("--output", required=True)
-    command.set_defaults(func=inspect_deck)
-
-    command = subparsers.add_parser("build", help="Build a deck from a source-grounded storyboard and template")
-    command.add_argument("--spec", required=True)
-    command.add_argument("--output", required=True)
-    command.add_argument("--manifest")
-    command.set_defaults(func=build_deck)
-
-    command = subparsers.add_parser("apply-edits", help="Apply local edits without overwriting the starting deck")
-    command.add_argument("--deck", required=True)
-    command.add_argument("--edits", required=True)
-    command.add_argument("--output", required=True)
-    command.add_argument("--manifest")
-    command.add_argument("--change-log")
-    command.set_defaults(func=apply_edits)
-
-    command = subparsers.add_parser("manifest", help="Capture a reproducible content manifest")
-    command.add_argument("--deck", required=True)
-    command.add_argument("--output", required=True)
-    command.set_defaults(func=lambda args: write_json(args.output, presentation_record(args.deck)))
-
-    command = subparsers.add_parser("diff", help="Compare two deck manifests")
-    command.add_argument("--before", required=True)
-    command.add_argument("--after", required=True)
-    command.add_argument("--output", required=True)
-    command.set_defaults(func=diff_manifests)
-
+    sub = parser.add_subparsers(dest="command", required=True)
+    cmd = sub.add_parser("inspect")
+    cmd.add_argument("--deck", required=True)
+    cmd.add_argument("--out", required=True)
+    cmd = sub.add_parser("build")
+    cmd.add_argument("--plan", required=True)
+    cmd.add_argument("--out", required=True, help="Output PPTX path")
+    cmd.add_argument("--report", help="Optional JSON build-report path; never defaults to the PPTX path")
+    cmd = sub.add_parser("edit")
+    cmd.add_argument("--input", required=True)
+    cmd.add_argument("--operations", required=True)
+    cmd.add_argument("--out", required=True, help="Output PPTX path")
+    cmd.add_argument("--report", help="Optional JSON edit-report path; never defaults to the PPTX path")
+    cmd = sub.add_parser("audit")
+    cmd.add_argument("--deck", required=True)
+    cmd.add_argument("--expected-slides", type=int)
+    cmd.add_argument("--allow-missing-notes", action="store_true")
+    cmd.add_argument("--out", required=True)
+    cmd = sub.add_parser("diff")
+    cmd.add_argument("--old", required=True)
+    cmd.add_argument("--new", required=True)
+    cmd.add_argument("--out", required=True)
     args = parser.parse_args()
-    args.func(args)
+    if args.command == "inspect":
+        result = inspect_data(args.deck)
+    elif args.command == "build":
+        result = build_deck(args.plan, args.out)
+    elif args.command == "edit":
+        result = edit_deck(args.input, args.operations, args.out)
+    elif args.command == "audit":
+        result = audit_deck(args.deck, args.expected_slides, not args.allow_missing_notes)
+    else:
+        result = diff_decks(args.old, args.new)
+    if args.command in {"build", "edit"}:
+        if args.report:
+            dump(args.report, result)
+    else:
+        dump(args.out, result)
+    summary = {"out": args.out}
+    if "automated_status" in result:
+        summary.update({"status": result["automated_status"], "errors": result["errors"], "warnings": result["warnings"]})
+    elif "slide_count" in result:
+        summary["slide_count"] = result["slide_count"]
+    elif "slides" in result and isinstance(result["slides"], int):
+        summary["slide_count"] = result["slides"]
+    print(json.dumps(summary, ensure_ascii=False))
+    if args.command == "audit" and result["automated_status"] != "passed":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
