@@ -196,7 +196,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pptx", required=True)
     parser.add_argument("--spec", required=True)
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out", required=True, help="Work directory for all per-slide PNGs used in visual inspection")
+    parser.add_argument("--delivery-dir", help="Optional final-output directory receiving only contact-sheet.png, not per-slide PNGs")
     parser.add_argument("--report", required=True)
     parser.add_argument("--dpi", type=int, default=140)
     args = parser.parse_args()
@@ -210,6 +211,7 @@ def main() -> int:
     page_paths: list[str] = []
     pdf_page_count = None
     page_error = None
+    delivered_contact_sheet = None
     if export["status"] == "passed":
         page_paths, pdf_page_count, page_error = render_pages(pdf_path, out, args.dpi)
         if page_error:
@@ -217,7 +219,13 @@ def main() -> int:
         if pdf_page_count != technical["slide_count"]:
             errors.append(f"PDF page count {pdf_page_count} differs from PPTX slide count {technical['slide_count']}")
         if page_paths:
-            contact_sheet(page_paths, out / "contact-sheet.png")
+            contact_path = out / "contact-sheet.png"
+            contact_sheet(page_paths, contact_path)
+            if args.delivery_dir:
+                delivery_dir = Path(args.delivery_dir).resolve()
+                delivery_dir.mkdir(parents=True, exist_ok=True)
+                delivered_contact_sheet = delivery_dir / "contact-sheet.png"
+                shutil.copy2(contact_path, delivered_contact_sheet)
     else:
         errors.append("PDF export unavailable or failed; visual rendering checks incomplete")
     report = {
@@ -226,7 +234,9 @@ def main() -> int:
         "pdf": str(pdf_path) if pdf_path.is_file() else None,
         "pdf_page_count": pdf_page_count,
         "png_pages": [str(Path(path).relative_to(out)) for path in page_paths],
-        "contact_sheet": "contact-sheet.png" if page_paths else None,
+        "contact_sheet": str(out / "contact-sheet.png") if page_paths else None,
+        "delivered_contact_sheet": str(delivered_contact_sheet) if delivered_contact_sheet else None,
+        "delivered_png_count": 1 if delivered_contact_sheet else 0,
         "technical": technical,
         "export": export,
         "errors": errors,

@@ -14,6 +14,14 @@ Tests below are local synthetic software tests performed during development. The
 
 Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
 
+## Version 1.5.0 evaluator image-budget fix
+
+Evaluation operations staff identified the root cause of attempts 173637 and 173820: 36 retained images across three rounds exceeded the evaluator's 32-image limit. Inconsistent truncation led the Judge to reference removed image indices and eventually report `JudgeUnavailable`. Both attempts completed 9/9 runs and generated PPTX/PDF; no structural deliverable was missing.
+
+The renderer now keeps every per-slide PNG under the work directory for complete visual inspection and copies exactly one contact sheet to final output. The finalizer requires that single PNG and rejects any additional delivered PNG. This preserves actual PDF/PNG previews and scientific/visual review while preventing cross-run image truncation.
+
+The regression suite expanded from 31 to 33 checks and all passed. New checks verify work-only full-page PNGs with one delivered contact sheet and rejection of an extra delivered slide PNG. These tests establish interface compliance with the confirmed image constraint, not scientific quality or a predicted score.
+
 ## Version 1.4.0 review-coverage iteration
 
 Attempt 173637 remained `evaluation_error`/`pending_review` with null final and Harbor scores. Its standalone log stated `JudgeUnavailable`; this was not treated as a valid score or a demonstrated Skill defect. A separate structural check found a valid root and frontmatter, 28 locally readable UTF-8 files, and 28 matching bundle `outputs/` files. The sole extensionless file was `LICENSE`; the verifier's reported count of 27 was not used as evidence of a missing file.

@@ -2,6 +2,10 @@
 
 Record the failed operation, attempted fallback, consequence, and remaining uncertainty in `run_record.json`. Never silently replace source facts or claim success after a fallback did not run.
 
+## JudgeUnavailable after many rendered images
+
+The evaluator truncates cross-run image sets beyond 32. Keep all per-slide PNGs under `/app/work/rendered` for inspection and deliver exactly one `/app/output/rendered/contact-sheet.png` per run. Do not treat this failure as a missing Skill file or reduce scientific/visual review coverage.
+
 ## PDF encrypted, damaged, or has no text layer
 
 1. Run `pdfinfo`/`pdftotext` and record the actual error.

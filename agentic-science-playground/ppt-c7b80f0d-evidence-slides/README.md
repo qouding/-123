@@ -55,7 +55,8 @@ python3 "$SKILL_DIR/scripts/build_deck.py" \
 python3 "$SKILL_DIR/scripts/render_check.py" \
   --pptx /app/output/presentation.pptx \
   --spec /app/work/deck_spec.json \
-  --out /app/output/rendered \
+  --out /app/work/rendered \
+  --delivery-dir /app/output/rendered \
   --report /app/output/render_report.json
 python3 "$SKILL_DIR/scripts/evidence_audit.py" \
   --evidence /app/output/evidence_map.json \
@@ -86,11 +87,11 @@ python3 "$SKILL_DIR/scripts/finalize_result.py" \
   --visual-inspected-pages 1-12 --scientific-audited-pages 1-12
 ```
 
-These flags are explicit attestations of work actually performed. The finalizer forces `partial` if required artifacts or real renders are missing, or if evidence mapping, visual inspection, and scientific audit do not each cover exactly all final pages. Its `efficiency_record` reports first-deck timestamp/time, total runtime, build events, and recorded edit pages. These are measured run values; edited pages are not mislabeled as human corrections.
+These flags are explicit attestations of work actually performed. The finalizer forces `partial` if required artifacts or real renders are missing, if evidence mapping, visual inspection, and scientific audit do not each cover exactly all final pages, or if final output contains anything other than one `rendered/contact-sheet.png`. Full per-slide PNGs remain in `/app/work/rendered` for inspection. Its `efficiency_record` reports first-deck timestamp/time, total runtime, build events, and recorded edit pages. These are measured run values; edited pages are not mislabeled as human corrections.
 
 ## Outputs
 
-The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `edit_operations.json` when applicable, `run_record.json`, and `result.json`. Actual case contract fields take precedence and are preserved.
+The standard output set is `presentation.pptx`, `presentation.pdf`, exactly one `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, `evidence_audit.json`, `asset_provenance.json`, `render_report.json`, `edit_operations.json` when applicable, `run_record.json`, and `result.json`. Per-slide PNGs are retained only in `/app/work/rendered` for complete visual inspection, avoiding the evaluator's 32-image cross-run limit. Actual case contract fields take precedence and are preserved.
 
 ## Regression test
 
@@ -98,7 +99,7 @@ The standard output set is `presentation.pptx`, `presentation.pdf`, `rendered/sl
 python3 scripts/self_test.py --report /tmp/ppt-skill-self-test.json
 ```
 
-The 31-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, selective source rendering, quote normalization, safe derivations, output-contract preservation, negative audits, measured efficiency fields, explicit full review attestation, and incomplete visual/evidence coverage rejection. It does not view images or assess scientific correctness.
+The 33-check synthetic suite covers early partial delivery, PPTX reopening, native tables, notes, evidence IDs, local text/image/table edits, slide ordering/deletion, unchanged-master and retained-evidence checks, template body bounds, real PDF/PNG export, work-only per-slide inspection images, single-contact-sheet delivery, extra output-PNG rejection, selective source rendering, quote normalization, safe derivations, output-contract preservation, negative audits, measured efficiency fields, explicit full review attestation, and incomplete visual/evidence coverage rejection. It does not view images or assess scientific correctness.
 
 ## Scope and limitations
 

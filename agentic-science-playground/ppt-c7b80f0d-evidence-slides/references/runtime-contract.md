@@ -27,8 +27,7 @@ Use `/app/work` for extraction and drafts. Use `/app/output` for retained delive
 |---|---|
 | `presentation.pptx` | Editable source presentation using the required template/starting deck |
 | `presentation.pdf` | Actual exported presentation, when a renderer is available |
-| `rendered/slide-001.png` etc. | Real per-slide previews |
-| `rendered/contact-sheet.png` | Overview used for visual inspection |
+| `rendered/contact-sheet.png` | Exactly one delivered PNG overview; full per-slide PNGs remain in `/app/work/rendered` for visual inspection and are not delivered, preventing the evaluator's 32-image cross-run truncation |
 | `deck_spec.json` | Final claim-led slide plan and notes |
 | `evidence_map.json` | Page-level source locators and claims |
 | `evidence_audit.json` | Mechanical quote, visible-number/unit, and derivation traceability checks |
@@ -63,7 +62,8 @@ python3 scripts/build_deck.py \
 python3 scripts/render_check.py \
   --pptx /tmp/example-presentation.pptx \
   --spec examples/deck_spec.example.json \
-  --out /tmp/example-rendered --report /tmp/example-render-report.json
+  --out /tmp/example-rendered --delivery-dir /tmp/example-delivery \
+  --report /tmp/example-render-report.json
 ```
 
 The example uses a fabricated source identifier solely to demonstrate the interface; it is labeled synthetic and is not evidence of scientific performance or an official case result.

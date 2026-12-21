@@ -128,16 +128,17 @@ Correct actual mismatches. If PDF extraction/OCR makes a mechanical match unreli
 
 ```bash
 python3 "$SKILL_DIR/scripts/render_check.py" --pptx /app/output/presentation.pptx \
-  --spec /app/work/deck_spec.json --out /app/output/rendered --report /app/output/render_report.json
+  --spec /app/work/deck_spec.json --out /app/work/rendered \
+  --delivery-dir /app/output/rendered --report /app/output/render_report.json
 ```
 
-Open the contact sheet and full-size pages. Check clipping, overlap, tiny text, missing glyphs, distorted/cropped evidence, template objects, slide count and notes. Repair scientific errors first, then clipping/overlap; rerender affected pages. Do not invent repairs when no issue exists or spend the remaining budget on optional styling.
+Open `/app/work/rendered/contact-sheet.png` and every full-size page in that work directory. Check clipping, overlap, tiny text, missing glyphs, distorted/cropped evidence, template objects, slide count and notes. Repair scientific errors first, then clipping/overlap; rerender affected pages. Keep all per-slide PNGs in `/app/work`; deliver only the single contact-sheet PNG to avoid the evaluator's 32-image cross-run limit. Do not invent repairs when no issue exists or spend the remaining budget on optional styling.
 
 Record actual corrections and unresolved issues in the run record. Do not mark a review as passed until you have actually compared every slide with its sources and viewed every final render. The finalization flags below record these two attestations without hand-editing status JSON.
 
 ### 7. Finalize honestly
 
-Keep `presentation.pptx`, `presentation.pdf`, `rendered/slide-*.png`, `deck_spec.json`, `evidence_map.json`, applicable edit/asset records, `render_report.json`, `run_record.json` and `result.json`. Copy the final spec to `/app/output/deck_spec.json`, merge actual edit records, and run:
+Keep `presentation.pptx`, `presentation.pdf`, exactly one `rendered/contact-sheet.png`, `deck_spec.json`, `evidence_map.json`, applicable edit/asset records, `render_report.json`, `run_record.json` and `result.json`. Full per-slide PNGs remain under `/app/work/rendered` for inspection and are not final-output artifacts. Copy the final spec to `/app/output/deck_spec.json`, merge actual edit records, and run:
 
 After both reviews genuinely cover all final slides, replace `12` below with the actual final slide count and run:
 
@@ -148,7 +149,7 @@ python3 "$SKILL_DIR/scripts/finalize_result.py" --case /input/case.json \
   --review-note "Compared all slides with sources and viewed all final renders"
 ```
 
-The flags are explicit attestations, not automatic proof of quality. The finalizer preserves original contract fields and requires exact final-page coverage in the evidence map, visual inspection and scientific audit; missing artifacts, failed audits or incomplete coverage produce `partial`. It also records `efficiency_record`: first-deck time, total runtime, build events and actual edited page numbers from run records; these measured values support efficiency review but are not labeled human corrections. When necessary, use `--status partial --uncertainty "specific unresolved limitation"`. Read the final JSON and confirm that paths, status, sources, uncertainties, changes and timing describe this run.
+The flags are explicit attestations, not automatic proof of quality. The finalizer preserves original contract fields and requires exact final-page coverage in the evidence map, visual inspection and scientific audit, plus exactly one delivered contact-sheet PNG and no per-slide output PNGs; missing artifacts, failed audits or incomplete coverage produce `partial`. It also records `efficiency_record`: first-deck time, total runtime, build events and actual edited page numbers from run records; these measured values support efficiency review but are not labeled human corrections. When necessary, use `--status partial --uncertainty "specific unresolved limitation"`. Read the final JSON and confirm that paths, status, sources, uncertainties, changes and timing describe this run.
 
 ## Time and stop rules
 

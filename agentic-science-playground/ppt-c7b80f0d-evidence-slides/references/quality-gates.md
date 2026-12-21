@@ -49,7 +49,7 @@ Raster source figures and image-only equations are acceptable when their provena
 
 `render_check.py` performs technical checks and, when LibreOffice and Poppler are available, exports PDF and PNGs. It does **not** certify scientific correctness or aesthetic quality.
 
-Open the contact sheet and all ambiguous/full-size pages. Inspect:
+Open `/app/work/rendered/contact-sheet.png` and all full-size per-slide pages in that work directory. Deliver only one contact-sheet PNG under `/app/output/rendered`; do not deliver per-slide PNGs because the evaluator truncates cross-run image sets beyond 32. Inspect:
 
 1. text clipping, overflow, unexpected wrapping, tiny fonts, and placeholder residue;
 2. object overlap, off-slide objects, distorted images, and unreadable tables;

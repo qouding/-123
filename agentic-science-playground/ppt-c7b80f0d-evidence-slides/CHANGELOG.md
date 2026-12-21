@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 — 2026-12-21
+
+- Addressed the confirmed scoring blocker: 36 delivered PNGs exceeded the evaluator's 32-image cross-run limit, causing inconsistent truncation and `JudgeUnavailable`.
+- Added `render_check.py --delivery-dir`: all per-slide PNGs remain in the work directory for full visual inspection, while only one contact-sheet PNG is copied to final output.
+- Updated finalization to require exactly one `rendered/contact-sheet.png` and reject delivered per-slide or additional PNGs.
+- Preserved editable PPTX, real PDF, full-page visual/scientific review coverage, evidence mapping, and efficiency records.
+- Expanded the synthetic suite to 33 checks; all passed, including single-contact-sheet delivery and extra-PNG rejection.
+
 ## 1.4.0 — 2026-12-21
 
 - Rechecked the standalone submission root, frontmatter, UTF-8 resources and bundle contents; all 28 packaged files matched the local Skill.

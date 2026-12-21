@@ -115,9 +115,12 @@ def main() -> int:
         checks["evidence_ids_resolve"] = len({item["evidence_id"] for slide in mapping["slides"] for item in slide["evidence"]}) == 2
         shutil.copyfile(spec, root / "deck_spec.json")
         if not args.skip_render:
-            run([sys.executable, str(scripts / "render_check.py"), "--pptx", str(pptx), "--spec", str(spec), "--out", str(root / "rendered"), "--report", str(root / "render_report.json")])
+            work_renders = root / "work" / "rendered"
+            run([sys.executable, str(scripts / "render_check.py"), "--pptx", str(pptx), "--spec", str(spec), "--out", str(work_renders), "--delivery-dir", str(root / "rendered"), "--report", str(root / "render_report.json")])
             checks["real_pdf_exported"] = (root / "presentation.pdf").is_file()
-            checks["two_real_png_renders"] = len(list((root / "rendered").glob("slide-*.png"))) == 2
+            checks["two_real_png_renders"] = len(list(work_renders.glob("slide-*.png"))) == 2
+            delivered = root / "rendered"
+            checks["single_contact_sheet_delivered"] = (delivered / "contact-sheet.png").is_file() and not list(delivered.glob("slide-*.png"))
         else:
             dump_json(root / "render_report.json", {"technical_status": "not_run", "visual_inspection": {"status": "not_performed"}})
         current_record = load_json(root / "run_record.json")
@@ -145,6 +148,10 @@ def main() -> int:
             run(review_command + ["--visual-inspected-pages", "1-2", "--scientific-audited-pages", "1-2"])
             checks["incomplete_evidence_coverage_downgrades"] = load_json(root / "result.json")["status"] == "partial"
             dump_json(root / "evidence_map.json", complete_mapping)
+            shutil.copy2(work_renders / "slide-001.png", root / "rendered" / "slide-001.png")
+            run(review_command + ["--visual-inspected-pages", "1-2", "--scientific-audited-pages", "1-2"])
+            checks["extra_slide_png_delivery_downgrades"] = load_json(root / "result.json")["status"] == "partial"
+            (root / "rendered" / "slide-001.png").unlink()
 
         # Local starting-deck editing, including cross-run text and image geometry.
         fixture, fixture_data = create_edit_fixture(root)

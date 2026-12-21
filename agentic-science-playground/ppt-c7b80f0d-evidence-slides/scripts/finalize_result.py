@@ -201,7 +201,7 @@ def main() -> int:
             run_record["scientific_audit"]["note"] = args.review_note
         dump_json(root / "run_record.json", run_record)
     png_dir = root / "rendered"
-    previews = sorted(str(path.relative_to(root)) for path in png_dir.glob("slide-*.png")) if png_dir.is_dir() else []
+    previews = sorted(str(path.relative_to(root)) for path in png_dir.glob("*.png")) if png_dir.is_dir() else []
     artifacts = {
         "presentation": artifact_record(root, args.pptx),
         "pdf": artifact_record(root, args.pdf),
@@ -231,7 +231,9 @@ def main() -> int:
             if not artifacts[key]["exists"]:
                 auto_reasons.append(f"Required artifact missing: {artifacts[key]['path']}")
         if not previews:
-            auto_reasons.append("No rendered slide PNG previews found")
+            auto_reasons.append("No delivered contact-sheet PNG preview found")
+        if previews != ["rendered/contact-sheet.png"]:
+            auto_reasons.append(f"Final output must contain exactly one contact-sheet PNG and no per-slide PNGs: {previews}")
         if render.get("technical_status") != "passed":
             auto_reasons.append("Technical render checks have not passed")
         if render.get("visual_inspection", {}).get("status") != "passed":
@@ -268,6 +270,7 @@ def main() -> int:
         "pptx_reopened": artifacts["presentation"]["exists"],
         "pdf_pages": render.get("pdf_page_count"),
         "rendered_png_count": len(previews),
+        "delivered_preview_policy": "one_contact_sheet_per_run; full_slide_pngs_remain_in_work",
         "expected_final_pages": sorted(expected_pages),
         "evidence_mapped_pages": sorted(mapped_pages),
         "efficiency_record": efficiency,
