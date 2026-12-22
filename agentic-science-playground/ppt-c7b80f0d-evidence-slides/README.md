@@ -4,7 +4,7 @@ A focused agent-callable Skill for one problem: restructuring actual research pa
 
 ## What it solves
 
-Scientific slide generation often fails after a readable deck has been produced: section summaries replace the research argument, figure references drift, numerical qualifiers disappear, a template is flattened, notes repeat the slide, or a successful export conceals broken layouts. This Skill makes those failures inspectable through a structured specification and a chain of executable checks.
+Scientific slide generation often fails after a readable deck has been produced: section summaries replace the research argument, figure references drift, numerical qualifiers disappear, a template is flattened, notes repeat the slide, or a successful export conceals broken layouts. This Skill makes those failures inspectable through a structured specification, title/evidence/notes-time rehearsals, and a chain of executable checks.
 
 ## Included resources
 
@@ -15,7 +15,7 @@ Scientific slide generation often fails after a readable deck has been produced:
 - `scripts/build_deck.py`: validates `deck_spec.json`, maps retained-slide evidence, and builds editable PPTX in template-new or starting-deck-adapt mode using template body bounds.
 - `scripts/edit_deck.py`: local run-format-preserving text edits, native table cells, image replacement with stable geometry/crop, notes, slide move/delete, and before/after records.
 - `scripts/evidence_audit.py`: checks exact quotes, visible numeric/unit tokens, and explicit derivations against cited PDF pages.
-- `scripts/render_check.py`: actual LibreOffice PDF export, per-slide PNGs/contact sheet, structural checks, and a separate visual-inspection record.
+- `scripts/render_check.py`: actual LibreOffice PDF export, work-only per-slide PNGs for full inspection, one delivered contact sheet, structural checks, and a separate visual-inspection record.
 - `scripts/finalize_result.py`: preserves plain-object or JSON-Schema output contracts, fills artifact provenance, and downgrades unaudited completion claims.
 - `scripts/self_test.py`: synthetic software regression test; no scientific-quality claim.
 - `references/`: evidence/narrative method, spec schema, runtime contract, quality gates, failures, and fair comparison protocol.

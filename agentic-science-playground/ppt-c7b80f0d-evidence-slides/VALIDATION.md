@@ -14,6 +14,12 @@ Tests below are local synthetic software tests performed during development. The
 
 Runtime environments may differ; `inspect_inputs.py` records actual versions and font availability per run.
 
+## Version 1.6.0 narrative-quality iteration
+
+Attempt 174334 received a final score of 75.6667 with completed execution and zero Harbor errors, exceeding the previous best by 4.0000 points. This confirms that the image-budget fix removed the scoring blocker; it does not isolate the contribution of each earlier scientific or audit change.
+
+This revision targets the remaining rubric areas of mainline coherence, page-order deliverability and presentation logic. It adds title-only rehearsal, explicit evidence-page logic, notes/time rehearsal, and a `narrative_audit` record. No runtime interface or image-delivery behavior changed. The existing 33-check regression report remains applicable to the unchanged code; no new platform score is available for v1.6.
+
 ## Version 1.5.0 evaluator image-budget fix
 
 Evaluation operations staff identified the root cause of attempts 173637 and 173820: 36 retained images across three rounds exceeded the evaluator's 32-image limit. Inconsistent truncation led the Judge to reference removed image indices and eventually report `JudgeUnavailable`. Both attempts completed 9/9 runs and generated PPTX/PDF; no structural deliverable was missing.

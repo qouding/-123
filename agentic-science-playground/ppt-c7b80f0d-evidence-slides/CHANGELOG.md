@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 — 2026-12-22
+
+- Recorded the final verified score of 75.6667 for attempt 174334, 4.0000 above the previous best; preserved the v1.5 evaluator image-budget fix.
+- Added title-only rehearsal so the ordered titles alone reconstruct problem, approach, strongest evidence and bounded conclusion.
+- Added the evidence-slide sequence comparison/question → real visual → bounded result → consequence, with first-use terminology definitions.
+- Added notes-and-time rehearsal for audience fit, total duration, nonduplicative spoken notes, transitions, forward references and unsupported closing claims.
+- Added `narrative_audit` run records for these checks and actual corrections without changing the 33-check software interface suite.
+
 ## 1.5.0 — 2026-12-21
 
 - Addressed the confirmed scoring blocker: 36 delivered PNGs exceeded the evaluator's 32-image cross-run limit, causing inconsistent truncation and `JudgeUnavailable`.

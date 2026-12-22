@@ -86,7 +86,9 @@ For each final slide, record:
 - `duration_sec` and `narrative_role`: enough to check time and necessity;
 - `gold_standard`: what a reviewer must find and which overclaim must not appear.
 
-Apply a per-slide release contract before formatting: the title alone gives the supported takeaway; one primary figure/table anchors each evidence slide; retain at most three short supporting statements unless the task requires more; remove detail that does not change interpretation. Notes contain two to four spoken sentences directing attention, qualifying the claim and making the transition. A generic “Results” title, dense paragraph or list of unrelated experiments fails this check.
+Apply a per-slide release contract before formatting: the title alone gives the supported takeaway; one primary figure/table anchors each evidence slide; retain at most three short supporting statements unless the task requires more; remove detail that does not change interpretation. Structure each evidence slide as **comparison/question → real visual → bounded result → consequence for the main question**. Define abbreviations and essential symbols at first use. Notes contain two to four spoken sentences directing attention, qualifying the claim and making the transition. A generic “Results” title, dense paragraph or list of unrelated experiments fails this check.
+
+Perform a **title-only rehearsal** before formatting: read only the final slide titles in order and verify that they reconstruct the throughline for the intended audience. If they read like paper sections, duplicate one another, require a later definition, or omit the main contribution/limitation, revise the page sequence before styling. Sum `duration_sec` and ensure it fits the required talk time; remove secondary detail rather than compressing every page.
 
 Use the supplied `deck_spec.json` schema in `references/deck-spec.md` when using `build_deck.py`. A short spec with correct claims is preferable to an elaborate one. Title, agenda, conclusion and retained starting-deck slides also need final evidence records; purely navigational wording may cite the task/source sections it represents.
 
@@ -109,6 +111,8 @@ python3 "$SKILL_DIR/scripts/edit_deck.py" --input START.pptx --operations /app/w
 Use `build_deck.py --starting-deck /app/work/edited.pptx --mode adapt` only for pages that genuinely need rebuilding or appending. Preserve masters, layouts, required footers and unrelated objects. Never flatten a slide into an image. If a script does not support a required template feature, make a documented targeted `python-pptx` edit instead of forcing the generic layout. Do not spend more than 60 seconds debugging an optional helper: use an available documented alternative or preserve a specific partial result.
 
 Save the first complete editable deck, final-slide evidence map, spec and run record by approximately 360 seconds. Refrain from optional decoration thereafter.
+
+Perform a notes-and-time rehearsal on the actual deck: each note must add spoken interpretation, direct attention to the visual, state a necessary qualifier and lead to the next slide without merely reading visible text. Check total speaking time, audience-appropriate terminology and absence of unexplained forward references. The closing slide may synthesize only evidence already presented; it must not introduce a new result. Record `narrative_audit` in `run_record.json` with title-sequence, duration, audience/transition checks and actual corrections.
 
 ### 5. Audit science and evidence once, then repair real errors
 

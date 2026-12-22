@@ -79,7 +79,17 @@ Notes should help a presenter deliver the slide, not provide a second copy of it
 
 Keep notes proportional to the time allocation. Do not read every bullet, add unsupported claims, or hide essential qualifications only in notes. The `transition` field records how this slide leads to the next; the final slide may state the closing takeaway or Q&A invitation required by the task.
 
-## 7. Final scientific audit
+## 7. Narrative rehearsal
+
+Perform three concrete reviews on the final spec and actual deck:
+
+1. **Title-only:** the ordered titles alone must reconstruct the paper's problem, approach, strongest evidence and bounded conclusion. Revise generic, duplicated or section-copying titles before changing visual styling.
+2. **Evidence logic:** every evidence page must make the comparison/question, real visual, supported result and consequence mutually consistent. Define abbreviations and symbols at first use; do not require information from a later slide.
+3. **Notes and time:** spoken notes add interpretation, attention guidance, qualifiers and transitions rather than repeating visible text. Sum page durations against the required talk time. The conclusion synthesizes presented evidence and introduces no new result.
+
+Record these checks and actual corrections in `run_record.json` → `narrative_audit`. A narrative pass does not replace source verification; a source-matching slide can still be unnecessary, badly ordered or impossible to deliver within the allotted time.
+
+## 8. Final scientific audit
 
 Audit each slide independently against the source and then audit the whole sequence:
 

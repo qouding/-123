@@ -33,7 +33,7 @@ Use `/app/work` for extraction and drafts. Use `/app/output` for retained delive
 | `evidence_audit.json` | Mechanical quote, visible-number/unit, and derivation traceability checks |
 | `asset_provenance.json` | Source PDF/page/clip provenance for reused assets |
 | `render_report.json` | Technical checks plus separately recorded human/agent visual inspection |
-| `run_record.json` | Input identifiers, constraints, tool versions, uncertainties, and chronological changes |
+| `run_record.json` | Input identifiers, constraints, tool versions, uncertainties, chronological changes, and `narrative_audit` for title-sequence/evidence-logic/notes-time rehearsal |
 | `edit_operations.json` | Before/after records for local starting-deck edits, when applicable |
 | `result.json` | Created in the first 90 s as partial; updated with all original output-contract fields, `case_id`, status, artifacts, sources, uncertainty, changes, measured `efficiency_record`, and exact final-page coverage for evidence/visual/scientific review |
 

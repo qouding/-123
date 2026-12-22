@@ -20,7 +20,7 @@ For each slide, compare title, claim, visible text, and notes with the cited pas
 - causal versus associational language and qualitative versus quantitative support;
 - limitations and negative findings that materially change interpretation.
 
-Record corrections in `change_records`. Do not change the source's scientific meaning to make a shorter title.
+Record corrections in `change_records`. Do not change the source's scientific meaning to make a shorter title. Then rehearse the whole deck: ordered titles must reconstruct the contribution, page durations must fit the talk, terminology must be defined before use, notes must add delivery value, and the conclusion must not introduce a new result. Record this as `narrative_audit` in `run_record.json`.
 
 ## Gate C — Evidence and notes
 
